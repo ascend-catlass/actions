@@ -14,8 +14,6 @@ AtomGit 的 webhook 指向 [gateway/](gateway/gateway.py)，由它完成鉴权�
 | --- | --- | --- |
 | [1. Issue 分析与分类](.github/workflows/reply-atomgit-issue.yml) | hook 自动；也可手动补跑 | 一次 AI 完成类型分类与源码分析；所有作者分类，仅非角色作者回复 |
 | [2. PR CI 通过回复](.github/workflows/reply-atomgit-ci-passed.yml) | 手动；发布前检查 `ci-pipeline-passed` 标签 | 面向所有 PR 作者，查重后发送检视、SIG 和 Ascend 950 测试提醒 |
-| [3. 简单 Issue 快速修复](.github/workflows/fix-atomgit-issue.yml) | **仅手动**，填写 Issue 编号与验证命令 | TRAE CN 判断是否为简单问题、生成最小补丁；验证通过后推到个人 fork、创建 PR，并评论 `compile` |
-| [4. PR 行级检视](.github/workflows/review-atomgit-pr.yml) | **仅手动**，填写 PR 编号 | TRAE CN 检视变更，对有依据的疑问发布行级评论；没有问题就不评论 |
 
 简单分析与手动修复互相独立：修复无需先分析，也不限制作者角色，两条流程不会互相触发。
 
@@ -44,14 +42,13 @@ Action 在发布前复查 PR/Issue 状态并查重。自动修复发布账号需
 | 社区协作 | [TRAE CN](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/traecn)、[Issue 上下文与回复](.github/actions/atomgit-issue/README.md)、[CI 通过提醒](.github/actions/atomgit-ci-passed/README.md)、[社区角色](.github/actions/community-repo-roles/README.md) |
 | PR 测试 | [PR 元数据](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/atomgit-pr-metadata)、[创建容器](.github/actions/create-ascend-container/README.md)、[测试准备](.github/actions/prepare-ci-tests/README.md)、[运行测试](.github/actions/run-ci-tests/README.md)、[RDV 状态](.github/actions/rdv-status/README.md) |
 | 构建与分发 | [NPUIR 本机归档](.github/actions/npuir-local-archive/README.md)、[AtomGit Release](.github/actions/atomgit-release/README.md) |
-| 分析与运行环境 | [统一 AI 执行策略](.github/actions/catlass-ai/README.md)、 [失败日志截取](.github/actions/collect-ci-logs/README.md)、[安装 TRAE CN](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/setup-traecn) |
+| 分析与运行环境 | [失败日志截取](.github/actions/collect-ci-logs/README.md) |
 | 通用接口 | [AtomGit API](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/atomgit-api) |
 
 每个 Action 都有中英文用途说明、输入输出和调用示例。四条业务流水线复用这些组件，不把每条流程都重复实现成独立工具。
 
 ## 配置与维护
 
-- 社区流程优先使用 `ATOMGIT_TOKEN`，为空时回退到原有 `GITCODE_TOKEN`，无需重建已有 Secret；模型流程（含 TestPR 失败分析）另需 `TRAE_CN_PAT`，可选变量 `TRAE_CN_HOST`。
 - 构建、发布与镜像所需配置见[工作流说明](docs/zh/workflows.md)和[运维说明](docs/en/operations.md)。
 - 功能修改通过分支 PR 审查后合入，**不直接推主分支**。PR 检查只运行测试和文档构建，不发表社区评论。
 

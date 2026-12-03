@@ -134,19 +134,16 @@ class IssueLabelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'No existing'):
                 policy.prepare(api, '739', Path(tmp))
 
-    def test_workflow_uses_token_free_shared_model_stage_and_serializes_issues(self):
+    def test_workflow_replies_generically_and_serializes_issues(self):
         root = Path(__file__).resolve().parents[1]
         workflow = yaml.safe_load((root / '.github/workflows/reply-atomgit-issue.yml').read_text(encoding='utf-8'))
         steps = workflow['jobs']['reply']['steps']
-        model = next(step for step in steps if step.get('id') == 'trae')
-        self.assertEqual(model['uses'], './.github/actions/catlass-ai')
-        self.assertNotIn('ATOMGIT_TOKEN', json.dumps(model))
-        self.assertNotIn('GITCODE_TOKEN', json.dumps(model))
+        self.assertFalse(any(step.get('id') == 'trae' for step in steps))
+        self.assertFalse(any(step.get('uses') == './.github/actions/catlass-ai' for step in steps))
         self.assertEqual(workflow['concurrency']['cancel-in-progress'], False)
-        publishers = [step for step in steps if step.get('with', {}).get('operation') == 'publish']
-        self.assertEqual({step['with']['stage-result'] for step in publishers},
-                         {'_issue-analysis/label', '_issue-analysis/reply'})
-        self.assertEqual(sum(step.get('uses') == './.github/actions/catlass-ai' for step in steps), 1)
+        publish = next(step for step in steps if 'atomgit-issue-comment' in step.get('uses', ''))
+        self.assertIn('body-file', publish['with'])
+        self.assertNotIn('stage-result', json.dumps(steps))
         self.assertFalse((root / '.github/workflows/label-atomgit-issue.yml').exists())
 
 

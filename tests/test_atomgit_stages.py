@@ -17,37 +17,41 @@ class StageContracts(unittest.TestCase):
         stage = next(step for step in workflow["jobs"]["prepare"]["steps"] if step.get("id") == "pr")
         self.assertIn("yuantao313/actions/atomgit-pr-metadata@", stage["uses"])
 
-    def test_issue_workflow_model_and_api_stages(self):
+    def test_issue_workflow_uses_a_generic_reply_without_trae(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/reply-atomgit-issue.yml").read_text(encoding="utf-8"))
         steps = workflow["jobs"]["reply"]["steps"]
+        # The local issue action is only used to snapshot context now.
         api_steps = [s for s in steps if s.get("uses") == "./.github/actions/atomgit-issue"]
-        self.assertEqual([s["with"]["operation"] for s in api_steps], ["prepare", "publish"])
-        analyze = next(s for s in steps if s.get("id") == "trae")
-        self.assertEqual(analyze['uses'], './.github/actions/catlass-ai')
-        self.assertNotIn("ATOMGIT_TOKEN", analyze.get("env", {}))
-        publish = api_steps[1]['with']
-        self.assertEqual(publish['stage-result'], '_issue-analysis/reply')
-        extract = next(s for s in steps if s.get('id') == 'extract')
-        self.assertEqual(extract['env']['STAGE_RESULT'], '${{ steps.trae.outputs.result-directory }}')
-        for redundant in ('model', 'response-file', 'issue-url'):
-            self.assertNotIn(redundant, publish)
+        self.assertEqual([s["with"]["operation"] for s in api_steps], ["prepare"])
+        # No model stage survives.
+        self.assertFalse(any("catlass-ai" in s.get("uses", "") for s in steps))
+        self.assertFalse(any(s.get("id") == "trae" for s in steps))
+        text = (ROOT / ".github/workflows/reply-atomgit-issue.yml").read_text(encoding="utf-8")
+        self.assertNotIn("stage-result", text)
+        self.assertNotIn("catlass-ai", text)
+        self.assertNotIn("TRAE", text)
+        # The reply is a fixed body posted through the public comment action.
+        publish = next(s for s in steps if "atomgit-issue-comment" in s.get("uses", ""))
+        self.assertEqual(publish["with"]["body-file"], "_issue-result/reply.md")
+        self.assertEqual(publish["with"]["context-file"], "_issue-result/context.json")
 
-    def test_all_model_publishers_consume_results_without_reselecting_the_model(self):
-        for name in ('fix-atomgit-issue', 'review-atomgit-pr'):
-            text = (ROOT / f'.github/workflows/{name}.yml').read_text(encoding='utf-8')
-            self.assertNotIn('TASK_RESPONSE', text)
-            self.assertNotIn('model:', text)
-            self.assertNotIn('expected-version: 0.209.1', text)
-        # The log collector is not a model stage: it must not consume or
-        # reselect a model result at all.
+    def test_trae_features_are_removed_from_workflows(self):
+        for name in ("fix-atomgit-issue", "review-atomgit-pr"):
+            self.assertFalse((ROOT / f".github/workflows/{name}.yml").exists(), name)
+        self.assertFalse((ROOT / ".github/actions/catlass-ai").exists())
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            for token in ("catlass-ai", "setup-traecn", "actions/traecn", "TRAE", "traecn"):
+                self.assertNotIn(token, text, f"{path.name} still references {token}")
+        # The log collector is not a model stage: it must not consume a model result.
         action = yaml.safe_load(
-            (ROOT / '.github/actions/collect-ci-logs/action.yml').read_text(encoding='utf-8')
+            (ROOT / ".github/actions/collect-ci-logs/action.yml").read_text(encoding="utf-8")
         )
-        for step in action['runs']['steps']:
-            env = step.get('env', {})
-            self.assertNotIn('TRAE_RESULT', env)
-            self.assertNotIn('ANALYSIS_MODEL', env)
-            self.assertNotIn('ANALYSIS_RESPONSE', env)
+        for step in action["runs"]["steps"]:
+            env = step.get("env", {})
+            self.assertNotIn("TRAE_RESULT", env)
+            self.assertNotIn("ANALYSIS_MODEL", env)
+            self.assertNotIn("ANALYSIS_RESPONSE", env)
 
     def test_release_workflow_uses_release_stage(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-dsl-wheel.yml").read_text(encoding="utf-8"))
@@ -72,23 +76,19 @@ class StageContracts(unittest.TestCase):
         )
         self.assertIn("prepare_atomgit_assets", prepared["run"])
 
-    def test_issue_role_gate_controls_replies_but_not_classification(self):
+    def test_issue_role_gate_controls_the_reply(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/reply-atomgit-issue.yml").read_text(encoding="utf-8"))
         steps = workflow["jobs"]["reply"]["steps"]
         roles = next(s for s in steps if s.get("id") == "roles")
         self.assertEqual(roles["uses"], "./.github/actions/community-repo-roles")
         gate_index = next(i for i, s in enumerate(steps) if s.get("id") == "eligibility")
-        guarded = [s for s in steps if s.get("uses") == "./.github/actions/atomgit-issue"]
-        self.assertEqual(len(guarded), 2)
-        for step in guarded:
+        for sid in ("context", "reply"):
+            step = next(s for s in steps if s.get("id") == sid)
             self.assertLess(gate_index, steps.index(step))
             self.assertIn("steps.eligibility.outputs.analyze == 'true'", step["if"])
-            if step.get("uses") == "./.github/actions/atomgit-issue":
-                self.assertEqual(step["with"]["roles-file"], "${{ steps.roles.outputs.result-file }}")
+        publish = next(s for s in steps if "atomgit-issue-comment" in s.get("uses", ""))
+        self.assertLess(gate_index, steps.index(publish))
         self.assertFalse(any(s.get("id") == "assign" for s in steps))
-        request = next(s for s in steps if s.get('id') == 'request')
-        self.assertEqual(request['env']['ANALYZE_REPLY'], '${{ steps.eligibility.outputs.analyze }}')
-        self.assertEqual(request['env']['ANALYZE_LABEL'], '${{ steps.label.outputs.analyze }}')
 
 
 if __name__ == "__main__":

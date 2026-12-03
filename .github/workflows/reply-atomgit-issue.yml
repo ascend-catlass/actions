@@ -1,5 +1,5 @@
-name: "Community 1 · Issue analysis and label (TRAE CN)"
-run-name: TRAE CN reply to ${{ inputs.issue_url }}
+name: "Community 1 · Issue label and reply"
+run-name: Reply to ${{ inputs.issue_url }}
 
 on:
   workflow_dispatch:
@@ -10,32 +10,28 @@ on:
         required: true
         default: https://atomgit.com/cann/catlass/issues/739
       publish:
-        description: Publish the label and eligible short analysis reply
+        description: Publish the label and the generic reply
         type: boolean
         default: true
       author_is_member:
         description: >-
           Whether the author is a maintainer, committer or listed internal
-          developer. When true the run only posts the close-the-loop reminder
-          and skips model analysis.
+          developer. When true the run only posts the close-the-loop reminder.
         type: string
         default: "false"
-
-env:
-  TRAE_CN_HOST: ${{ vars.TRAE_CN_HOST }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: trae-cn-issue-${{ inputs.issue_url }}
+  group: issue-reply-${{ inputs.issue_url }}
   cancel-in-progress: false
 
 jobs:
   reply:
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,7 +97,8 @@ jobs:
           python3 -m scripts.issue_reply_eligibility \
             --issue-file "$ISSUE_FILE" --roles-file "$ROLES_FILE" --repository "$REPOSITORY" \
             --author-is-member "${{ inputs.author_is_member }}"
-      - name: Checkout Issue repository and prepare prompt
+      - name: Snapshot the Issue context before replying
+        id: context
         if: ${{ steps.eligibility.outputs.analyze == 'true' }}
         uses: ./.github/actions/atomgit-issue
         with:
@@ -109,42 +106,35 @@ jobs:
           roles-file: ${{ steps.roles.outputs.result-file }}
           token: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
           issue-url: ${{ inputs.issue_url }}
-      - name: Compose one analysis and classification request
-        id: request
-        env:
-          ANALYZE_REPLY: ${{ steps.eligibility.outputs.analyze }}
-          ANALYZE_LABEL: ${{ steps.label.outputs.analyze }}
-        run: python3 -m scripts.issue_analysis prepare
-      - name: Analyze Issue and choose its label once
-        id: trae
-        if: ${{ steps.request.outputs.analyze == 'true' }}
-        uses: ./.github/actions/catlass-ai
+      - name: Write the generic reply
+        id: reply
+        if: ${{ steps.eligibility.outputs.analyze == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _issue-result
+          cat > _issue-result/reply.md <<'MD'
+          感谢您的反馈！
+
+          我们已收到该 Issue，会尽快安排对应领域的维护者评估并跟进。
+
+          为了让问题能更快被定位和处理，方便的话请补充：
+          - 复现步骤（尽量提供最小可复现的代码或命令）
+          - 环境信息：CANN 与驱动版本、芯片型号（如 Ascend 950）、操作系统
+          - 相关日志或报错信息
+
+          如果是特性需求或改进建议，也请说明使用场景与预期效果。
+
+          感谢您对 CATLASS 的支持！
+          MD
+      - name: Publish the generic reply
+        if: ${{ !cancelled() && steps.reply.outcome == 'success' && steps.eligibility.outputs.analyze == 'true' && inputs.publish }}
+        uses: yuantao313/actions/atomgit-issue-comment@02defff4ec04b38b33adfaec06bcb1406f5a2150
         with:
-          pat: ${{ secrets.TRAE_CN_PAT }}
-          working-directory: ${{ steps.request.outputs.worktree }}
-          prompt-file: ${{ steps.request.outputs.prompt }}
-          output-schema-file: ${{ steps.request.outputs.schema }}
-      - name: Extract publisher results with original execution provenance
-        id: extract
-        if: ${{ steps.trae.outputs.status == 'success' }}
-        env:
-          STAGE_RESULT: ${{ steps.trae.outputs.result-directory }}
-        run: python3 -m scripts.issue_analysis extract
-      - name: Recheck, apply the selected label and read it back
-        if: ${{ steps.extract.outcome == 'success' && steps.label.outputs.analyze == 'true' && inputs.publish }}
-        uses: ./.github/actions/atomgit-issue-label
-        with:
-          operation: publish
           token: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
-          stage-result: _issue-analysis/label
-      - name: Publish and read back the short reply
-        if: ${{ !cancelled() && steps.extract.outcome == 'success' && steps.eligibility.outputs.analyze == 'true' && inputs.publish }}
-        uses: ./.github/actions/atomgit-issue
-        with:
-          operation: publish
-          roles-file: ${{ steps.roles.outputs.result-file }}
-          token: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
-          stage-result: _issue-analysis/reply
+          context-file: _issue-result/context.json
+          body-file: _issue-result/reply.md
+          result-file: _issue-result/published.json
       - name: Remind internal author to close the loop
         if: ${{ !cancelled() && steps.eligibility.outputs.remind == 'true' && inputs.publish }}
         env:
@@ -154,7 +144,7 @@ jobs:
             --issue-url "${{ inputs.issue_url }}" \
             --reason "${{ steps.eligibility.outputs.reason }}" \
             --publish
-      - name: Save analysis and publication evidence
+      - name: Save reply and publication evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
@@ -162,7 +152,5 @@ jobs:
           path: |
             _issue-result/
             _issue-label-result/
-            _issue-analysis/
-            ${{ steps.trae.outputs.result-directory }}
           if-no-files-found: ignore
           retention-days: 7

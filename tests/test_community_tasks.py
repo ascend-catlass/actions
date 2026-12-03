@@ -135,19 +135,6 @@ class CommunityTaskTests(unittest.TestCase):
             self.assertTrue(task.apply_fix(root, answer))
             self.assertEqual(task.git(root, 'show', ':file.txt'), 'new')
 
-    def test_manual_workflows_are_independent_and_validation_runner_has_no_secrets(self):
-        import yaml
-        root = Path(__file__).resolve().parents[1]
-        for name in ('fix-atomgit-issue', 'review-atomgit-pr'):
-            workflow = yaml.safe_load((root / f'.github/workflows/{name}.yml').read_text(encoding='utf-8'))
-            self.assertEqual(set(workflow.get('on', workflow.get(True))), {'workflow_dispatch'})
-            self.assertNotIn('issue_reply', json.dumps(workflow))
-            self.assertNotIn('reply-atomgit-issue', json.dumps(workflow))
-        workflow = yaml.safe_load((root / '.github/workflows/fix-atomgit-issue.yml').read_text(encoding='utf-8'))
-        self.assertNotIn('secrets.', json.dumps(workflow['jobs']['validate']))
-        self.assertEqual(workflow['jobs']['publish']['needs'], 'validate')
-        self.assertNotIn('roles', json.dumps(workflow))
-
     def test_fix_publishes_to_fork_then_creates_pr_and_compile(self):
         from scripts.atomgit_issue_reply import snapshot, fingerprint
         issue = {'state': 'open', 'number': '739', 'title': 'Bug', 'body': 'Repro', 'user': {'login': 'committer'}}

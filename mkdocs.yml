@@ -40,7 +40,6 @@ nav:
   - DSL 轻量环境实验: zh/dsl-environment.md
   - 术语: zh/glossary.md
   - Actions:
-    - catlass-ai · 统一 AI 执行策略: zh/actions/catlass-ai.md
     - collect-ci-logs · 截取 CI 失败日志: zh/actions/collect-ci-logs.md
     - community-repo-roles · 查询社区维护者与 Committer: zh/actions/community-repo-roles.md
     - create-ascend-container · 创建昇腾测试容器: zh/actions/create-ascend-container.md
@@ -63,7 +62,6 @@ nav:
   - Build and runner operations: en/operations.md
   - Glossary: en/glossary.md
   - Actions:
-    - catlass-ai · Shared AI execution policy: en/actions/catlass-ai.md
     - collect-ci-logs · Collect failed CI logs: en/actions/collect-ci-logs.md
     - community-repo-roles · Look up community maintainers and committers: en/actions/community-repo-roles.md
     - create-ascend-container · Create an Ascend test container: en/actions/create-ascend-container.md

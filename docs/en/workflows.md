@@ -41,8 +41,6 @@ Quay images. Keep the image digests and cibuildwheel version in sync when upgrad
 | --- | --- | --- |
 | `reply-atomgit-issue.yml` · Community 1 | New/reopened public Issue by any author, or manual | One AI execution for classification and eligible source-grounded replies |
 | `reply-atomgit-ci-passed.yml` · Community 2 | Passed label added to an open PR, or manual | Deduplicated reminder for PRs by every author |
-| `fix-atomgit-issue.yml` · Community 3 | Manual only | Verified small patch, fork PR and `compile` comment |
-| `review-atomgit-pr.yml` · Community 4 | Manual only | Evidence-based inline questions on changed code |
 
 Community 1 runs one AI request for analysis and classification. All authors are
 eligible for classification; only non-role authors receive source-grounded replies.
@@ -146,8 +144,6 @@ Nightly wheels are published as `ascend-catlass` GitHub Release assets. The sepa
 | Configuration | Consumer |
 | --- | --- |
 | `ATOMGIT_TOKEN` → `GITCODE_TOKEN` fallback | Action context, PR/Issue publication, fork pushes and AtomGit releases |
-| `TRAE_CN_PAT` | Official TRAE CN enterprise login in model workflows, including TestPR failure diagnosis |
-| `TRAE_CN_HOST` | Optional enterprise API host variable |
 | `CATLASS_DEPLOY_KEY` | GitHub mirror writes |
 | PyPI Trusted Publisher | Stable release publishing in the pypi environment |
 
@@ -159,9 +155,9 @@ General stages come from `yuantao313/actions` at reviewed commit `02defff4ec04b3
 
 Credentials prefer `ATOMGIT_TOKEN`; if it is unset or empty, the existing `GITCODE_TOKEN` is used. Existing installations do not need to rename their secret. The release environment keeps its original identifier `gitcode-release` and its configured permissions. Workflow entry files now use `atomgit` names. The historical NPUIR 20260720 build keeps its diagnostic behavior; only its upstream domain and platform wording change.
 
-## How AI results flow
+## Automated replies and removed model stages
 
-Issue replies, manual fixes, PR reviews and CI failure analysis share [catlass-ai](actions/catlass-ai.md) for model selection, enterprise host, read-only sandbox and public setup/execution. Downstream stages read the answer and model record from that execution, without configuring a separate attribution model. Fix proposals carry both response and execution record through validation and publication. CLI versions come from setup outputs; the Issue URL default is declared only at dispatch. Checks for target number, source revision, patch and validation command remain to reject stale or mismatched publication.
+Issue replies now post a fixed generic message and no longer call a model. The TRAE stages for manual fixes (Community 3) and inline PR review (Community 4) have been removed entirely. CI failures now attach a raw log excerpt around the failure, produced by `collect-ci-logs`.
 ## Prepare dependencies on one host
 
 Manual runs of `build-ascendnpu-ir-20261013.yml` and `install-cann-weekly.yml`
