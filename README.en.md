@@ -14,8 +14,6 @@ AtomGit webhooks point at [gateway/](gateway/gateway.py), which handles authenti
 | --- | --- | --- |
 | [1. Issue analysis and classification](.github/workflows/reply-atomgit-issue.yml) | Hook and manual recovery | One AI execution classifies every author and produces source-grounded replies for non-role authors |
 | [2. CI-passed PR reminder](.github/workflows/reply-atomgit-ci-passed.yml) | Manual; verify the passed label before publication | One deduplicated review, SIG and Ascend 950 reminder for PRs by all authors |
-| [3. Quick fix for a simple Issue](.github/workflows/fix-atomgit-issue.yml) | **Manual only**: Issue number and validation command | TRAE CN proposes a small patch; verified changes go to the account's personal fork, then a PR and a `compile` comment |
-| [4. Inline PR review](.github/workflows/review-atomgit-pr.yml) | **Manual only**: PR number | TRAE CN posts evidence-based questions on changed code lines; no findings means no comments |
 
 Brief analysis and manual fixes are independent: no prerequisite reply, no author-role restriction for fixes, and no cross-triggering.
 
@@ -44,14 +42,13 @@ Schedules may queue. See [runner and build operations](docs/en/operations.md) fo
 | Community | [trae-cn](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/traecn), [atomgit-issue](.github/actions/atomgit-issue/README.md), [atomgit-ci-passed](.github/actions/atomgit-ci-passed/README.md), [community-repo-roles](.github/actions/community-repo-roles/README.md) |
 | PR testing | [atomgit-pr-metadata](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/atomgit-pr-metadata), [create-ascend-container](.github/actions/create-ascend-container/README.md), [prepare-ci-tests](.github/actions/prepare-ci-tests/README.md), [run-ci-tests](.github/actions/run-ci-tests/README.md), [rdv-status](.github/actions/rdv-status/README.md) |
 | Build / delivery | [npuir-local-archive](.github/actions/npuir-local-archive/README.md), [atomgit-release](.github/actions/atomgit-release/README.md) |
-| Analysis / runtime | [catlass-ai](.github/actions/catlass-ai/README.md), [collect-ci-logs](.github/actions/collect-ci-logs/README.md), [setup-trae-cn](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/setup-traecn) |
+| Analysis / runtime | [collect-ci-logs](.github/actions/collect-ci-logs/README.md) |
 | Shared API | [atomgit-api](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/atomgit-api) |
 
 Each Action has bilingual usage, input/output and example documentation.
 
 ## Configuration and contribution
 
-Community workflows prefer `ATOMGIT_TOKEN` and fall back to the existing `GITCODE_TOKEN` when empty; no existing secret needs to be recreated. Model workflows (including TestPR failure diagnosis) also use `TRAE_CN_PAT` and optional `TRAE_CN_HOST`. See the [workflow guide](docs/en/workflows.md) for details. Submit feature branches as PRs instead of pushing main. PR checks run tests and build documentation without publishing comments.
 
 ```text
 python -m pip install -r requirements-docs.txt

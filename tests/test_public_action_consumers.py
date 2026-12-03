@@ -30,7 +30,7 @@ class PublicActionConsumers(unittest.TestCase):
                     self.assertFalse({key for key, field in inputs.items() if field.get('required') and key not in supplied}, (path, name))
         self.assertEqual(names, {'atomgit-api', 'atomgit-pr-metadata', 'atomgit-checkout-pr',
                                 'atomgit-pr-status', 'atomgit-issue-context', 'atomgit-issue-comment',
-                                'atomgit-release', 'setup-traecn', 'traecn', 'trust-checkout',
+                                'atomgit-release', 'trust-checkout',
                                 'install-python-requirements'})
 
     def test_generic_implementations_are_not_vendored(self):

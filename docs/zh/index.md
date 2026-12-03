@@ -9,7 +9,6 @@
 
 | Action | 做什么 |
 | --- | --- |
-| [catlass-ai](actions/catlass-ai.md) | 统一模型选择、只读沙箱及公共 TRAE 安装和执行 |
 | [collect-ci-logs](actions/collect-ci-logs.md) | 截取 GitHub CI 失败 job 日志中失败位置附近 200 行，作为评论附件 |
 | [community-repo-roles](actions/community-repo-roles.md) | 查询社区维护者与 Committer |
 | [create-ascend-container](actions/create-ascend-container.md) | 创建昇腾测试容器 |
@@ -23,8 +22,6 @@
 | [prepare-ci-tests](actions/prepare-ci-tests.md) | 准备测试依赖并选择 NPU |
 | [rdv-status](actions/rdv-status.md) | 把 RDV 测试状态写回 PR |
 | [run-ci-tests](actions/run-ci-tests.md) | 运行 CATLASS 测试阶段 |
-| [setup-trae-cn](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/setup-traecn) | 安装固定版本的官方 TRAE CN CLI |
-| [trae-cn](https://github.com/yuantao313/actions/tree/02defff4ec04b38b33adfaec06bcb1406f5a2150/traecn) | 运行 TRAE CN 分析任务 |
 
 ## 四条社区流水线
 
@@ -32,8 +29,6 @@
 | --- | --- | --- |
 | Issue 分析与分类 | 所有作者的公开 Issue 新建/重开，或手动 | 一次 AI 分类；仅非角色作者收到源码分析回复 |
 | PR CI 通过回复 | 开启 PR 新增通过标签，或手动 | 向全部 PR 作者发送一次检视提醒 |
-| 简单 Issue 修复 | 仅手动 | TRAE CN 补丁、验证、提 PR、评论 compile |
-| PR 行级检视 | 仅手动 | TRAE CN 针对变更行提出有依据的问题 |
 
 另保留 PR 测试、每日构建、环境安装、版本发布和旧 NPUIR 问题定位入口。操作方法见[工作流说明](workflows.md)，详细构建配置见[运维说明](../en/operations.md)。
 

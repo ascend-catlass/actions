@@ -11,8 +11,6 @@ Action 完成一个可复用步骤，工作流把多个步骤排成完整流程�
 | [test-atomgit-pr.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/test-atomgit-pr.yml) | 合并并测试 AtomGit PR，再写回 RDV 状态 | 手动指定 PR 编号 |
 | [reply-atomgit-ci-passed.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/reply-atomgit-ci-passed.yml) | CI 通过后发送检视提醒 | 手动；检查通过标签 |
 | [reply-atomgit-issue.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/reply-atomgit-issue.yml) | 一次 AI 分类所有作者，为非角色作者回复 | hook 自动；可手动补跑 |
-| [fix-atomgit-issue.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/fix-atomgit-issue.yml) | 简单 Issue 修复、提 PR、评论 compile（TRAE CN） | 仅手动 |
-| [review-atomgit-pr.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/review-atomgit-pr.yml) | 对变更行发布检视意见（TRAE CN） | 仅手动 |
 | [build-ascendnpu-ir-20261013.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-ascendnpu-ir-20261013.yml) | 准备当前日期基线的 NPUIR 依赖归档 | 手动或被其他工作流调用 |
 | [build-ascendnpu-ir-20260720.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-ascendnpu-ir-20260720.yml) | 保留旧 NPUIR 日期基线，供历史问题定位 | 手动或被其他工作流调用 |
 | [build-dsl-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-dsl-wheel.yml) | 构建 x86_64、aarch64 的 DSL wheel 并保存产物 | 手动或被 nightly/release 调用 |
@@ -163,8 +161,6 @@ CANN weekly 流程先锁定同一官方构建，再按唯一 `host-<IP中的点�
 | 凭据或配置 | 使用流程 |
 | --- | --- |
 | `ATOMGIT_TOKEN`，为空时回退 `GITCODE_TOKEN` | PR 元数据、评论和标签；Issue 读取与发布；AtomGit Release。按使用范围授予权限 |
-| `TRAE_CN_PAT` | TRAE CLI 企业登录，包含 TestPR 失败分析 |
-| `TRAE_CN_HOST` | 可选的企业服务地址变量 |
 | `CATLASS_DEPLOY_KEY` | 写入 GitHub 镜像仓库 |
 | PyPI Trusted Publisher | 稳定版本的 PyPI 发布，绑定 `pypi` 环境与 release 工作流 |
 
@@ -176,9 +172,9 @@ Token 通过 Secret 传给需要它的步骤；不要放进源码、提示词或
 
 凭据优先读取 `ATOMGIT_TOKEN`，未设置或为空时回退到原有 `GITCODE_TOKEN`，已有配置无需改名。发布环境保留原有标识 `gitcode-release` 及其权限配置。工作流入口文件已统一为 `atomgit` 名称。历史 NPUIR 20260720 保留诊断行为，仅更新上游域名和平台称谓。
 
-## AI 分析结果如何传递
+## 自动回复与已移除的模型阶段
 
-Issue 回复、手动修复、PR 检视与 CI 失败分析统一使用 [catlass-ai](actions/catlass-ai.md) 选择模型、企业地址和只读沙箱，组合公共安装与执行组件。下游读取同一份执行结果中的正文和模型记录，不再单独指定署名模型。修复流程把答复和执行记录一起保存为提案，供验证和发布共用。CLI 版本取自安装步骤输出；Issue URL 的默认值仅在调度入口定义。目标编号、源码版本、补丁与验证命令的核对仍保留，用于阻止过期或不匹配的结果被发布。
+Issue 回复已改为固定的通用话术，不再调用模型；手动修复（Community 3）与 PR 行级检视（Community 4）的 TRAE 阶段已整体移除。CI 失败改为附带失败位置附近的原始日志片段，由 `collect-ci-logs` 生成。
 ## 指定机器准备构建依赖
 
 `build-ascendnpu-ir-20261013.yml` 和 `install-cann-weekly.yml` 支持手动指定一台机器。
