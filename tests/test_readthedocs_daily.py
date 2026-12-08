@@ -77,7 +77,7 @@ class ReadTheDocsDailyTests(unittest.TestCase):
                         self.assertFalse(log.exists())
                     else:
                         args = log.read_text().splitlines()
-                        self.assertIn("branches=latest", args)
+                        self.assertIn("branches=master", args)
                         self.assertIn("token=" + token, args)
                         self.assertIn("--data-urlencode", args)
                         self.assertIn("--fail", args)
