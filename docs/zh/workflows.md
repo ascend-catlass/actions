@@ -66,7 +66,7 @@ Webhook 已被接受，远端文档是否构建成功需打开任务摘要中的
 `READTHEDOCS_EN_WEBHOOK_TOKEN`，分别沿用 Jenkins 任务
 `catlass-readthedocs-build-nightly` 中两个项目的集成密钥。密钥不写入代码或日志。
 请求使用官方文档规定的
-[`branches=latest` 表单参数](https://docs.readthedocs.com/platform/latest/guides/setup/git-repo-manual.html#using-the-generic-api-integration)。
+[`branches=master` 表单参数](https://docs.readthedocs.com/platform/latest/guides/setup/git-repo-manual.html#using-the-generic-api-integration)。RTD 用该值与版本 identifier（真实分支名）精确匹配，因此必须填 `master`，不能填版本别名 `latest`（填 `latest` 会返回 200 但不构建）。
 
 切换顺序：配置两个 Secret，合入 PR，在 `main` 手动运行每日流水线（也会构建
 wheel），确认中英文远端构建均正常，再关闭 Jenkins 旧任务的定时触发。

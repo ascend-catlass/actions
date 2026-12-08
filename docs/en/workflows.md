@@ -102,7 +102,7 @@ Configure repository Actions secrets `READTHEDOCS_ZH_WEBHOOK_TOKEN` and
 `READTHEDOCS_EN_WEBHOOK_TOKEN` with the respective integration tokens from the
 existing Jenkins job `catlass-readthedocs-build-nightly`. Tokens stay in secrets,
 not workflow source or logs. The generic webhook uses the documented
-[`branches=latest` form parameter](https://docs.readthedocs.com/platform/latest/guides/setup/git-repo-manual.html#using-the-generic-api-integration).
+[`branches=master` form parameter](https://docs.readthedocs.com/platform/latest/guides/setup/git-repo-manual.html#using-the-generic-api-integration). RTD matches this value against the version identifier (the real branch name), so it must be `master`, not the version alias `latest` (which returns HTTP 200 but builds nothing).
 
 For cutover: provision both secrets, merge the PR, dispatch the daily workflow
 on `main` (this also runs the wheel jobs), and verify both remote documentation

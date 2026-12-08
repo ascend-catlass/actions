@@ -46,10 +46,14 @@ jobs:
             echo "::error::Read the Docs webhook token is missing for ${RTD_PROJECT}."
             exit 1
           fi
+          # The `latest` version tracks the `master` branch. RTD matches the
+          # `branches` value against the version identifier (the real branch
+          # name), so it must be `master`; sending the version slug `latest`
+          # is accepted with HTTP 200 but silently builds nothing.
           status=$(curl --silent --show-error --fail \
             --connect-timeout 10 --max-time 60 \
             --output /dev/null --write-out '%{http_code}' \
-            --data-urlencode 'branches=latest' \
+            --data-urlencode 'branches=master' \
             --data-urlencode "token=${RTD_WEBHOOK_TOKEN}" \
             "https://app.readthedocs.org/api/v2/webhook/${RTD_PROJECT}/${RTD_INTEGRATION_ID}/")
           if [[ "${status}" != 2?? ]]; then
