@@ -14,6 +14,7 @@ Action 完成一个可复用步骤，工作流把多个步骤排成完整流程�
 | [build-ascendnpu-ir-20261013.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-ascendnpu-ir-20261013.yml) | 准备当前日期基线的 NPUIR 依赖归档 | 手动或被其他工作流调用 |
 | [build-ascendnpu-ir-20260720.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-ascendnpu-ir-20260720.yml) | 保留旧 NPUIR 日期基线，供历史问题定位 | 手动或被其他工作流调用 |
 | [build-dsl-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-dsl-wheel.yml) | 构建 x86_64、aarch64 的 DSL wheel 并保存产物 | 手动或被 nightly/release 调用 |
+| [build-joint-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-joint-wheel.yml) | 从 CATCCOS 仓构建含 `catlass` 与 `catccos` 的联合 wheel | 手动 |
 | [pr-dsl-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/pr-dsl-wheel.yml) | 按 PR 号和 Python、CPU 复选框构建 DSL wheel | 手动 |
 | [nightly-dsl-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/nightly-dsl-wheel.yml) | 构建 ascend-catlass 开发版本、发布 GitHub Release，并触发中英文 Read the Docs 构建 | 每日北京时间 01:00，或手动 |
 | [release-dsl-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/release-dsl-wheel.yml) | 校验稳定 tag，构建并发布到 PyPI 与 AtomGit Release | 手动 |
@@ -21,6 +22,12 @@ Action 完成一个可复用步骤，工作流把多个步骤排成完整流程�
 | [sync-atomgit.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/sync-atomgit.yml) | 把 AtomGit `master` 与 tags 镜像同步到 GitHub | 每日北京时间 02:00，或手动 |
 
 定时表达式使用 UTC；表格已换算为北京时间。定时任务的实际启动可能排队。业务 job 均要求 `main` 分支，手动选择其他分支不会执行业务任务。PR 检查只测试和构建文档，不发布评论。
+
+联合包流水线 `build-joint-wheel.yml` 从 AtomGit `cann/catccos` 的 `master`、分支、tag、精确提交或 PR 编号构建一个 wheel：
+CATLASS 与 SHMEM 由 CATCCOS 的 submodule gitlink 固定，CATLASS 再固定 NPUIR 提交。
+流水线在 `ascend950` 自托管构建机上选择与该 NPUIR 提交匹配的本地归档，挂载 weekly CANN 后在容器内执行
+`python/tla_dist_dsl/build.sh --release`，使用镜像内的 Python 3.12 生成 cp312 wheel。产物 `joint-wheels-<arch>` 包含 wheel 与依赖元数据；
+发布前先校验 wheel 内同时存在 `catlass/` 与 `catccos/`，再在容器中安装 wheel 并运行 kernel 编译测试。
 
 ## PR 编包
 

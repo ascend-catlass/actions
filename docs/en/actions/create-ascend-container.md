@@ -53,6 +53,7 @@ This is a steps excerpt, not a complete workflow. Prepare the source directory, 
 | `base-image` | No | `ubuntu:24.04` | Ubuntu 24.04 base used only for missing-image builds |
 | `cann-root` | No | `/opt/cann_weekly/latest/ascend-toolkit` | Weekly CANN toolkit; real version directory mounted read-only |
 | `npuir-root` | No | `/opt/AscendNPU-IR/latest/AscendNPU-IR` | Prepared NPUIR tree mounted read-only |
+| `expected-npuir-sha` | No | `""` | NPUIR commit for worktrees that are not CATLASS checkouts; empty derives it from the CATLASS gitlink |
 | `name` | Yes | — | Unique container name (NAME) |
 | `worktree` | Yes | — | Existing host source directory to mount |
 | `container-worktree` | No | `/workspace/catlass` | Source directory inside the new container |
@@ -71,7 +72,7 @@ Required follows action.yml. Some optional fields become necessary for a particu
 
 ## Notes and common questions
 
-- Host mode uses --privileged for NPU access. Drivers, weekly CANN and NPUIR are mounted read-only; Python 3.12 and CPU PyTorch come from the lightweight image. Every test shell activates weekly CANN. Startup validates the source gitlink against the NPUIR archive and imports acl/TorchNPU before continuing.
+- Host mode uses --privileged for NPU access. Drivers, weekly CANN and NPUIR are mounted read-only; Python 3.12 and CPU PyTorch come from the lightweight image. Every test shell activates weekly CANN. Startup validates the source gitlink against the NPUIR archive and imports acl/TorchNPU before continuing. Worktrees that are not CATLASS checkouts pass `expected-npuir-sha` instead of relying on the CATLASS gitlink.
 - Containers default to 16 cores, 128GB of memory and no swapping, so one test job cannot exhaust a shared test machine. When CPUs are limited and the caller does not set `CMAKE_BUILD_PARALLEL_LEVEL`, build parallelism follows `cpus`; the previous default of 32 ways oversubscribes that quota and runs slower. Pass `cpus`, `memory` and `memory-swap` explicitly when more is needed; leaving them empty disables the limit and the protection with it.
 - The production PR workflow uses the tested Ubuntu mirror. Override `base-image` with another trusted Ubuntu 24.04 image/digest as needed. Provision CANN and NPUIR first; the image build does not rebuild or install either dependency.
 - Use `validate-dsl-environment.yml` to build a missing image and run the complete DSL gate on either replacement machine or both. Existing images are reused; change the image tag when intentionally changing image dependencies.
@@ -83,3 +84,4 @@ Required follows action.yml. Some optional fields become necessary for a particu
 - [.github/actions/create-ascend-container/action.yml](https://github.com/ascend-catlass/actions/blob/main/.github/actions/create-ascend-container/action.yml)
 - [.github/actions/create-ascend-container/create-ascend-container.sh](https://github.com/ascend-catlass/actions/blob/main/.github/actions/create-ascend-container/create-ascend-container.sh)
 - [.github/workflows/test-atomgit-pr.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/test-atomgit-pr.yml)
+- [.github/workflows/build-joint-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-joint-wheel.yml)

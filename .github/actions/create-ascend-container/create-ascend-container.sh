@@ -24,6 +24,13 @@ if [[ ! -d "${HOST_WORKTREE}" || "${HOST_WORKTREE}" != /* ||
     echo "::error::worktree must be an existing absolute directory; container-worktree must be absolute."
     exit 1
 fi
+# A non-CATLASS worktree cannot supply the NPUIR gitlink, so callers may pin
+# the expected commit explicitly. Empty keeps the existing CATLASS deriving.
+expected_npuir_sha=${CATLASS_DSL_EXPECTED_NPUIR_SHA:-}
+if [[ -n "${expected_npuir_sha}" && ! "${expected_npuir_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "::error::expected-npuir-sha must be a 40-character commit: ${expected_npuir_sha}"
+    exit 1
+fi
 
 # Resource limits keep one test job from starving the host. Empty disables a
 # limit; anything else must be a plain positive integer so a malformed value
@@ -78,6 +85,7 @@ args=(
     --mount "type=bind,source=$env_scripts/run.sh,target=/opt/catlass-env-run.sh,readonly"
     --env "ASCEND_HOME_PATH=$cann"
     --env "CATLASS_DSL_PREBUILT_ASCENDNPU_IR=$npuir"
+    --env "CATLASS_DSL_EXPECTED_NPUIR_SHA=$expected_npuir_sha"
     --env BASH_ENV=/opt/catlass-ci-env.sh
 )
 if [[ -n "${container_cpus}" ]]; then

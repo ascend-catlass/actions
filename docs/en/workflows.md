@@ -80,12 +80,22 @@ Publication uses AtomGit's [inline comment endpoint](https://docs.atomgit.com/en
 | `nightly-dsl-wheel.yml` | Daily 01:00: ascend-catlass development wheels, GitHub Releases and Chinese/English Read the Docs triggers |
 | `release-dsl-wheel.yml` | Manual stable-tag validation, wheel build, PyPI and AtomGit release |
 | `build-dsl-wheel.yml` | Shared build, called by nightly/release or manually |
+| `build-joint-wheel.yml` | Manual joint wheel from CATCCOS that contains both `catlass` and `catccos` |
 | `build-ascendnpu-ir-20261013.yml` | Current NPUIR preparation/archive baseline |
 | `build-ascendnpu-ir-20260720.yml` | Legacy NPUIR preparation retained for diagnosis |
 | `install-cann-weekly.yml` | Daily 02:00: install the same official build on all 11 managed hosts |
 | `sync-atomgit.yml` | Daily 02:00: mirror AtomGit master and tags to GitHub |
 
 See [build and runner operations](operations.md) and individual [Action guides](index.md). Schedules may queue. Production jobs execute from main; the documentation PR check only tests and builds the site.
+
+`build-joint-wheel.yml` builds one wheel from an AtomGit `cann/catccos` branch, tag, exact commit or PR number.
+The CATCCOS gitlinks pin CATLASS and SHMEM, and CATLASS pins the required NPUIR commit. On an
+`ascend950` self-hosted worker the pipeline selects the matching worker-local NPUIR archive, mounts
+the weekly CANN toolkit, and runs `python/tla_dist_dsl/build.sh --release` inside the container.
+The build uses the image's Python 3.12 and produces a cp312 wheel. The `joint-wheels-<arch>` artifact
+carries the wheel and dependency metadata. Before upload the
+pipeline checks that both `catlass/` and `catccos/` are present, then installs the wheel in the
+container and runs the kernel compilation tests.
 
 ## Read the Docs daily builds
 
