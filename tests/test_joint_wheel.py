@@ -1,4 +1,5 @@
 """Joint CATLASS + CATCCOS wheel version, payload, and workflow contracts."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,19 +12,32 @@ from scripts.joint_wheel import resolve_version, verify_wheel
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_PATH = ROOT / ".github/workflows/build-joint-wheel.yml"
 
+BC_INPUTS = "catccos/tla_dist/bc_inputs/"
+SIDECAR = {
+    "rdma_backend": "NONE",
+    "pi_on_chip": -1,
+    "bc_defines": ["-DTLA_DIST_ENABLE_RDMA=0"],
+    "bc_schema": 1,
+}
+
 PAYLOAD = {
     "catlass/__init__.py": "",
     "catlass/_version.py": '__version__ = "1.2.3"\n',
     "catlass/_tla_type_bridge_native.cpython-312-x86_64-linux-gnu.so": "",
     "catlass/_mlir/_mlir_libs/_mlir.cpython-312-x86_64-linux-gnu.so": "",
     "catlass/_mlir/_mlir_libs/libCatlassAggregateCAPI.so.19.1": "",
+    "catlass/include/catlass/catlass.hpp": "",
+    "catlass/csrc/mlir/bc/common.h": "",
     "catccos/__init__.py": "",
     "catccos/tla_dist/__init__.py": "",
     "catccos/tla_dist/_pipeline.cpython-312-x86_64-linux-gnu.so": "",
     "catccos/tla_dist/bin/TlaDistCompile": "",
-    "catccos/tla_dist/bin/TlaDistCompile.json": "{}",
-    "catccos/tla_dist/bc/shmem.aiv.c310.bc": "",
-    "catccos/tla_dist/bc/shmem.mix_aiv.c310.bc": "",
+    "catccos/tla_dist/bin/TlaDistCompile.json": json.dumps(SIDECAR),
+    BC_INPUTS + "catccos/include/catccos/catccos.hpp": "",
+    BC_INPUTS + "shmem/include/shmem.h": "",
+    BC_INPUTS + "shmem/src/device/shmemi_def.h": "",
+    **{BC_INPUTS + f"stubs/Vector/{module}.cpp": "" for module in
+       ("amo", "collective", "direct", "mem", "rma")},
 }
 
 
@@ -59,6 +73,10 @@ def write_wheel(directory, filename, overrides=None, additions=None):
     return path
 
 
+def manylinux_wheel(directory, filename="ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl"):
+    return write_wheel(directory, filename)
+
+
 class VersionTests(unittest.TestCase):
     def test_dev_uses_the_highest_stable_tag_and_next_patch(self):
         tags = ["v2.1.0.1-cppgen", "v2.2.1", "v2.3.0", "not-a-tag", "v2.1.10"]
@@ -88,29 +106,91 @@ class WheelPayloadTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.directory = self._tmp.name
 
-    def test_complete_wheel_passes(self):
+    def test_complete_manylinux_wheel_passes(self):
+        wheel = manylinux_wheel(self.directory)
+        summary = verify_wheel(wheel, "1.2.3", "x86_64")
+        self.assertEqual(summary["distribution"], "ascend_catlass")
+        self.assertEqual(summary["version"], "1.2.3")
+        self.assertEqual(summary["platform"], "manylinux_2_28_x86_64")
+        self.assertEqual(summary["members"], len(PAYLOAD))
+
+    def test_raw_linux_tags_are_still_accepted(self):
         wheel = write_wheel(
             self.directory,
             "ascend_catlass-1.2.3-cp312-cp312-linux_x86_64.whl",
         )
-        summary = verify_wheel(wheel, "1.2.3", "x86_64")
-        self.assertEqual(summary["distribution"], "ascend_catlass")
-        self.assertEqual(summary["version"], "1.2.3")
-        self.assertEqual(summary["platform"], "linux_x86_64")
-        self.assertEqual(summary["members"], len(PAYLOAD))
+        self.assertEqual(verify_wheel(wheel, "1.2.3", "x86_64")["platform"], "linux_x86_64")
 
-    def test_rejects_missing_package_or_native_payload(self):
+    def test_rejects_missing_package_native_or_jit_input(self):
         for missing in [
             "catccos/tla_dist/bin/TlaDistCompile",
-            "catccos/tla_dist/bc/shmem.mix_aiv.c310.bc",
+            BC_INPUTS + "stubs/Vector/rma.cpp",
+            BC_INPUTS + "shmem/include/shmem.h",
+            BC_INPUTS + "catccos/include/catccos/catccos.hpp",
+            BC_INPUTS + "shmem/src/device/shmemi_def.h",
             "catccos/tla_dist/_pipeline.cpython-312-x86_64-linux-gnu.so",
             "catlass/_mlir/_mlir_libs/libCatlassAggregateCAPI.so.19.1",
+            "catlass/include/catlass/catlass.hpp",
+            "catlass/csrc/mlir/bc/common.h",
         ]:
             with self.subTest(missing=missing):
                 wheel = write_wheel(
                     self.directory,
-                    "ascend_catlass-1.2.3-cp312-cp312-linux_x86_64.whl",
+                    "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
                     overrides={missing: None},
+                )
+                with self.assertRaises(ValueError):
+                    verify_wheel(wheel, "1.2.3", "x86_64")
+
+    def test_rejects_stub_modules_that_are_not_the_expected_five(self):
+        wheel = write_wheel(
+            self.directory,
+            "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
+            overrides={BC_INPUTS + "stubs/Vector/mem.cpp": None},
+            additions={BC_INPUTS + "stubs/Vector/legacy.cpp": ""},
+        )
+        with self.assertRaises(ValueError):
+            verify_wheel(wheel, "1.2.3", "x86_64")
+
+    def test_rejects_build_time_bitcode(self):
+        for addition in [
+            "catccos/tla_dist/bc/shmem.aiv.c310.bc",
+            "catccos/tla_dist/bc/shmem.mix_aiv.c310.bc",
+        ]:
+            with self.subTest(addition=addition):
+                wheel = write_wheel(
+                    self.directory,
+                    "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
+                    additions={addition: ""},
+                )
+                with self.assertRaises(ValueError):
+                    verify_wheel(wheel, "1.2.3", "x86_64")
+
+    def test_rejects_an_invalid_compiler_sidecar(self):
+        cases = {
+            "not-json": "{",
+            "not-an-object": "[]",
+            "wrong-schema": {"bc_schema": 2},
+            "unknown-backend": {"rdma_backend": "UDP"},
+            "string-pi": {"pi_on_chip": "0"},
+            "missing-defines": {"bc_defines": None},
+            "plain-defines": {"bc_defines": ["TLA_DIST_ENABLE_RDMA=0"]},
+            "missing-rdma-define": {"bc_defines": ["-DOTHER=1"]},
+        }
+        for label, override in cases.items():
+            with self.subTest(case=label):
+                sidecar = dict(SIDECAR)
+                if isinstance(override, dict):
+                    sidecar.update(override)
+                    if sidecar.get("bc_defines") is None:
+                        sidecar.pop("bc_defines")
+                    content = json.dumps(sidecar)
+                else:
+                    content = override
+                wheel = write_wheel(
+                    self.directory,
+                    "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
+                    overrides={"catccos/tla_dist/bin/TlaDistCompile.json": content},
                 )
                 with self.assertRaises(ValueError):
                     verify_wheel(wheel, "1.2.3", "x86_64")
@@ -118,7 +198,7 @@ class WheelPayloadTests(unittest.TestCase):
     def test_rejects_the_unversioned_development_symlink(self):
         wheel = write_wheel(
             self.directory,
-            "ascend_catlass-1.2.3-cp312-cp312-linux_x86_64.whl",
+            "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
             additions={"catlass/_mlir/_mlir_libs/libCatlassAggregateCAPI.so": ""},
         )
         with self.assertRaises(ValueError):
@@ -127,24 +207,20 @@ class WheelPayloadTests(unittest.TestCase):
     def test_rejects_python_cache_files(self):
         wheel = write_wheel(
             self.directory,
-            "ascend_catlass-1.2.3-cp312-cp312-linux_x86_64.whl",
+            "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
             additions={"catccos/__pycache__/__init__.cpython-312.pyc": ""},
         )
         with self.assertRaises(ValueError):
             verify_wheel(wheel, "1.2.3", "x86_64")
 
-    def test_rejects_name_and_version_mismatches(self):
-        wheel = write_wheel(
-            self.directory,
-            "ascend_catlass-1.2.3-cp312-cp312-linux_x86_64.whl",
-        )
+    def test_rejects_name_version_and_arch_mismatches(self):
+        wheel = manylinux_wheel(self.directory)
         with self.assertRaises(ValueError):
             verify_wheel(wheel, "1.2.4", "x86_64")
         with self.assertRaises(ValueError):
             verify_wheel(wheel, "1.2.3", "aarch64")
-        renamed = write_wheel(
-            self.directory,
-            "ascend_catccos-1.2.3-cp312-cp312-linux_x86_64.whl",
+        renamed = manylinux_wheel(
+            self.directory, "ascend_catccos-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl"
         )
         with self.assertRaises(ValueError):
             verify_wheel(renamed, "1.2.3", "x86_64")
@@ -152,7 +228,7 @@ class WheelPayloadTests(unittest.TestCase):
     def test_rejects_a_stale_catlass_version_marker(self):
         wheel = write_wheel(
             self.directory,
-            "ascend_catlass-1.2.3-cp312-cp312-linux_x86_64.whl",
+            "ascend_catlass-1.2.3-cp312-cp312-manylinux_2_28_x86_64.whl",
             overrides={"catlass/_version.py": '__version__ = "1.2.2"\n'},
         )
         with self.assertRaises(ValueError):
@@ -171,7 +247,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(inputs["catccos_ref"]["default"], "master")
         self.assertEqual(inputs["pr_number"]["default"], "")
         self.assertEqual(inputs["package_version"]["default"], "dev")
+        self.assertEqual(inputs["python_versions"]["default"], '["3.10","3.11","3.12","3.13"]')
+        self.assertEqual(inputs["target_arch"]["default"], "")
         self.assertNotIn("catlass_ref", inputs)
+        call = events["workflow_call"]["inputs"]
+        self.assertEqual(call["python_versions"]["default"], '["3.10","3.11","3.12","3.13"]')
+        self.assertEqual(call["target_arch"]["default"], "")
 
     def test_run_name_is_a_complete_expression(self):
         value = self.config["run-name"]
@@ -192,7 +273,8 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertTrue(config["if"].startswith("${{ github.ref == 'refs/heads/main'"))
 
     def test_resolve_reads_every_gitlink_and_the_release_tag(self):
-        source = step(self.config["jobs"]["resolve"], "Resolve exact source revisions and package version")
+        resolve = self.config["jobs"]["resolve"]
+        source = step(resolve, "Resolve exact source revisions and package version")
         script = source["run"]
         for marker in [
             "3rdparty/catlass",
@@ -203,56 +285,91 @@ class WorkflowContractTests(unittest.TestCase):
             'refs/tags/v${REQUESTED_VERSION}',
         ]:
             self.assertIn(marker, script)
+        selection = step(resolve, "Validate the requested build")
+        self.assertIn("scripts/wheel_build_selection.py build", selection["run"])
 
-    def test_build_uses_cann_container_and_the_worker_npuir(self):
+    def test_npuir_is_prepared_as_a_reusable_dependency(self):
+        npuir = job(self.config, "npuir")
+        self.assertEqual(npuir["needs"], "resolve")
+        self.assertEqual(
+            npuir["uses"], "./.github/workflows/build-ascendnpu-ir-20261013.yml"
+        )
+        self.assertEqual(npuir["with"]["ref"], "${{ needs.resolve.outputs.npuir_sha }}")
+        self.assertNotIn("tools", self.config["jobs"])
+
+    def test_build_runs_cibuildwheel_on_dsl_workers(self):
         build = job(self.config, "build")
-        self.assertEqual(build["runs-on"], ["self-hosted", "Linux", "ascend950"])
-        self.assertEqual(build["needs"], ["resolve", "tools"])
-        npuir = step(build, "Select the worker-local NPUIR archive")
+        self.assertEqual(
+            build["runs-on"],
+            ["self-hosted", "Linux", "ascend-catlass-dsl-build", "${{ matrix.runner_arch }}"],
+        )
+        self.assertEqual(build["needs"], ["resolve", "npuir"])
+        self.assertEqual(build["strategy"]["matrix"], "${{ fromJSON(needs.resolve.outputs.build_matrix) }}")
+        npuir = step(build, "Select worker-local NPUIR for the embedded CATLASS")
+        self.assertEqual(npuir["uses"], "./.github/actions/npuir-local-archive")
         self.assertEqual(npuir["with"]["operation"], "lookup")
         self.assertEqual(npuir["with"]["source_sha"], "${{ needs.resolve.outputs.npuir_sha }}")
-        container = step(build, "Create the CANN build container")
-        self.assertEqual(container["with"]["cann-root"], "/opt/cann_weekly/latest/ascend-toolkit")
-        self.assertEqual(container["with"]["npuir-root"], "${{ steps.npuir.outputs.path }}")
-        self.assertEqual(
-            container["with"]["expected-npuir-sha"], "${{ needs.resolve.outputs.npuir_sha }}"
-        )
+        self.assertEqual(npuir["with"]["target_arch"], "${{ matrix.target_arch }}")
         self.assertFalse(any(
-            item.get("uses", "").startswith("actions/checkout@") for item in build["steps"]
+            "create-ascend-container" in item.get("uses", "") for item in build["steps"]
         ))
 
-    def test_build_passes_explicit_roots_and_one_release_build(self):
-        build = self.config["jobs"]["build"]
-        step_config = step(build, "Build the joint wheel")
-        script = step_config["run"]
+    def test_checkout_pins_catccos_catlass_and_shmem(self):
+        build = job(self.config, "build")
+        source = step(build, "Check out CATCCOS and its pinned dependencies")
+        script = source["run"]
         for marker in [
-            "CATLASS_ROOT=${WORKTREE}/3rdparty/catlass",
-            "TLA_DIST_DSL_SHMEM_ROOT=${WORKTREE}/3rdparty/shmem",
-            "CATLASS_DSL_ASCENDNPU_IR_ROOT=${NPUIR_PATH}",
-            "CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=${NPUIR_PATH}/build/install",
-            "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=${EXPECTED_VERSION}",
-            "bash build.sh --release",
+            'git -C "${SOURCE_DIR}" fetch --quiet --depth 1 origin "${CATCCOS_SHA}"',
+            'fetch_pinned 3rdparty/catlass "${CATLASS_URL}" "${CATLASS_SHA}"',
+            'fetch_pinned 3rdparty/shmem "${SHMEM_URL}" "${SHMEM_SHA}"',
+            "worktree=${SOURCE_DIR}",
         ]:
             self.assertIn(marker, script)
 
-    def test_payload_and_installed_package_are_checked(self):
-        build = self.config["jobs"]["build"]
+    def test_wheels_are_built_without_cann_and_jit_inputs_are_mounted(self):
+        build = job(self.config, "build")
+        step_config = step(build, "Build wheels")
+        env = step_config["env"]
+        self.assertEqual(env["CIBW_BUILD"], "${{ needs.resolve.outputs.cibw_build }}")
+        self.assertEqual(env["CIBW_ARCHS_LINUX"], "${{ matrix.target_arch }}")
+        self.assertIn("cibuildwheel", step_config["run"])
+        engine = " ".join(env["CIBW_CONTAINER_ENGINE"].split())
+        self.assertIn("-v ${{ steps.npuir.outputs.path }}:/opt/AscendNPU-IR:ro", engine)
+        self.assertIn("-v ${{ env.SOURCE_DIR }}:/catccos:ro", engine)
+        environment = " ".join(env["CIBW_ENVIRONMENT"].split())
+        for marker in [
+            'ASCEND_HOME_PATH=""',
+            "CATCCOS_ROOT=/catccos",
+            "CATLASS_ROOT=/catccos/3rdparty/catlass",
+            "TLA_DIST_DSL_SHMEM_ROOT=/catccos/3rdparty/shmem",
+            "CATLASS_DSL_ASCENDNPU_IR_ROOT=/opt/AscendNPU-IR",
+            "CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=/opt/AscendNPU-IR/build/install",
+            "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS="
+            "${{ needs.resolve.outputs.package_version }}",
+        ]:
+            self.assertIn(marker, environment)
+        self.assertNotIn("CANN", environment)
+
+    def test_payload_check_forbids_bitcode_and_runs_no_device_tests(self):
+        build = job(self.config, "build")
         verify = step(build, "Verify the wheel payload")
         self.assertIn("scripts/joint_wheel.py verify", verify["run"])
-        smoke = step(build, "Smoke-test the installed wheel")
-        self.assertIn("tests/test_kernel_compilation.py", smoke["run"])
-        self.assertIn("_find_hivmc_a5", smoke["run"])
+        self.assertIn("scripts/wheel_build_selection.py verify", verify["run"])
+        self.assertNotIn("test_kernel_compilation", verify["run"])
+        joined = " ".join(
+            item.get("run", "") for item in build["steps"] if isinstance(item, dict)
+        )
+        self.assertNotIn("test_kernel_compilation", joined)
+        self.assertNotIn("hivmc", joined)
         upload = step(build, "Upload the joint wheel")
-        self.assertEqual(upload["with"]["name"], "joint-wheels-${{ steps.arch.outputs.target_arch }}")
+        self.assertEqual(upload["with"]["name"], "joint-wheels-${{ matrix.target_arch }}")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
 
     def test_cleanup_is_guarded(self):
-        build = self.config["jobs"]["build"]
-        cleanup = step(build, "Clean up the build container and sources")
+        build = job(self.config, "build")
+        cleanup = step(build, "Clean up per-run wheel sources")
         self.assertEqual(cleanup["if"], "${{ always() }}")
-        script = cleanup["run"]
-        self.assertIn("Refusing to clean an unexpected source directory", script)
-        self.assertIn("joint-wheel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}", script)
+        self.assertIn("Refusing to clean unexpected path", cleanup["run"])
 
 
 if __name__ == "__main__":

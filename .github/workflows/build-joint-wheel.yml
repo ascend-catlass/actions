@@ -18,8 +18,16 @@ on:
         required: false
         default: ''
         type: string
+      python_versions:
+        description: JSON list of Python versions to build
+        default: '["3.10","3.11","3.12","3.13"]'
+        type: string
+      target_arch:
+        description: x86_64 or aarch64; empty builds both architectures
+        default: ''
+        type: string
       artifact_retention_days:
-        description: Days to retain the built wheel and metadata
+        description: Days to retain the built wheels and metadata
         required: false
         default: 30
         type: number
@@ -63,6 +71,16 @@ on:
         required: false
         default: dev
         type: string
+      python_versions:
+        description: JSON list of Python versions to build
+        required: false
+        default: '["3.10","3.11","3.12","3.13"]'
+        type: string
+      target_arch:
+        description: x86_64 or aarch64; empty builds both architectures
+        required: false
+        default: ''
+        type: string
 
 # Quote the whole scalar: the plain form treats " #" as a YAML comment and
 # silently truncates the expression.
@@ -82,7 +100,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: joint-wheel-${{ inputs.pr_number || inputs.catccos_ref || 'master' }}-${{ inputs.package_version || 'dev' }}
+  group: joint-wheel-${{ inputs.pr_number || inputs.catccos_ref || 'master' }}-${{ inputs.package_version || 'dev' }}-${{ inputs.target_arch || 'all' }}-${{ inputs.python_versions || 'default' }}
   cancel-in-progress: false
 
 jobs:
@@ -96,12 +114,15 @@ jobs:
       shmem_sha: ${{ steps.source.outputs.shmem_sha }}
       npuir_sha: ${{ steps.source.outputs.npuir_sha }}
       package_version: ${{ steps.source.outputs.package_version }}
+      build_matrix: ${{ steps.selection.outputs.build_matrix }}
+      cibw_build: ${{ steps.selection.outputs.cibw_build }}
+      python_versions: ${{ steps.selection.outputs.python_versions }}
 
     steps:
       - uses: actions/checkout@v4
         with:
           # Reusable callers may live in another repository; always take the
-          # resolver script from this repository's main branch.
+          # resolver scripts from this repository's main branch.
           repository: ascend-catlass/actions
           ref: main
           persist-credentials: false
@@ -113,6 +134,8 @@ jobs:
           CATCCOS_REF: ${{ inputs.catccos_ref || 'master' }}
           PR_NUMBER: ${{ inputs.pr_number }}
           REQUESTED_VERSION: ${{ inputs.package_version || 'dev' }}
+          PYTHON_VERSIONS: ${{ inputs.python_versions || '["3.10","3.11","3.12","3.13"]' }}
+          TARGET_ARCH: ${{ inputs.target_arch || '' }}
         run: |
           set -euo pipefail
 
@@ -139,6 +162,7 @@ jobs:
             echo "pr_number=${PR_NUMBER}"
             echo "requested_version=${REQUESTED_VERSION}"
           } >> "${GITHUB_OUTPUT}"
+          python3 scripts/wheel_build_selection.py build
 
       - name: Resolve exact source revisions and package version
         id: source
@@ -249,66 +273,64 @@ jobs:
           echo "CATLASS ${catlass_sha} requires NPUIR ${npuir_sha}"
           echo "Package version: ${package_version}"
 
-  tools:
+  npuir:
     if: ${{ github.ref == 'refs/heads/main' }}
-    name: Package hardware build tools
-    uses: ./.github/workflows/package-hardware-tools.yml
+    name: Prepare NPUIR on build workers
+    needs: resolve
+    uses: ./.github/workflows/build-ascendnpu-ir-20261013.yml
+    with:
+      ref: ${{ needs.resolve.outputs.npuir_sha }}
+      branch: feature/regbase
+      use_mirror: true
+      build_jobs: 64
+      runner_label: ${{ inputs.target_arch != '' && 'ascend-catlass-dsl-build' || '' }}
+      target_arch: ${{ inputs.target_arch || 'x86_64' }}
 
   build:
     if: ${{ github.ref == 'refs/heads/main' }}
-    name: Build joint wheel
-    needs: [resolve, tools]
-    runs-on: [self-hosted, Linux, ascend950]
-    timeout-minutes: 240
+    name: Build joint wheel (${{ matrix.target_arch }})
+    needs: [resolve, npuir]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.build_matrix) }}
+    runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, "${{ matrix.runner_arch }}"]
+    timeout-minutes: 900
     env:
+      NPUIR_TARGET_ARCH: ${{ matrix.target_arch }}
       SOURCE_DIR: ${{ github.workspace }}/.joint-work/catccos-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
-      - name: Download build tools prepared for this run
-        uses: actions/download-artifact@v4
-        with:
-          name: catlass-hardware-tools
-          path: hardware-tools
-
-      - name: Detect worker architecture
-        id: arch
+      # Self-hosted workers in the lab cannot reliably reach github.com. Route
+      # git clones through a public accelerator when it is reachable, and fall
+      # back to direct GitHub otherwise, so the checkout does not hang on the
+      # cross-border link or require a manual re-run every day.
+      - name: Accelerate GitHub clones on the slow self-hosted link
         shell: bash
         run: |
           set -euo pipefail
-          target_arch=$(uname -m)
-          [[ "${target_arch}" == x86_64 || "${target_arch}" == aarch64 ]] || {
-            echo "::error::Unsupported worker architecture: ${target_arch}"
-            exit 1
-          }
-          echo "target_arch=${target_arch}" >> "${GITHUB_OUTPUT}"
+          mirror="https://ghfast.top/https://github.com/"
+          if curl -fsS -o /dev/null --max-time 8 "https://ghfast.top/" 2>/dev/null; then
+            git config --global url."${mirror}".insteadOf "https://github.com/"
+            echo "GitHub clones will use the ghfast.top accelerator"
+          else
+            git config --global --unset-all url."${mirror}".insteadOf 2>/dev/null || true
+            echo "Accelerator unreachable; falling back to direct GitHub"
+          fi
 
-      - name: Select the worker-local NPUIR archive
-        id: npuir
-        uses: ./hardware-tools/.github/actions/npuir-local-archive
+      - name: Check out workflow definitions
+        uses: actions/checkout@v4
         with:
-          operation: lookup
-          archive_root: ${{ env.NPUIR_ARCHIVE_ROOT }}
-          source_sha: ${{ needs.resolve.outputs.npuir_sha }}
-          target_arch: ${{ steps.arch.outputs.target_arch }}
-          build_contract: ${{ env.NPUIR_BUILD_CONTRACT }}
-          baseline_date: ${{ env.NPUIR_BASELINE_DATE }}
-          build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
-          legacy_postfix: ${{ env.NPUIR_LEGACY_POSTFIX }}
-          legacy_build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
+          persist-credentials: false
 
-      - name: Require a completed matching NPUIR archive
-        if: ${{ steps.npuir.outputs.cache_hit != 'true' }}
+      - name: Validate runner architecture
         shell: bash
-        env:
-          NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
-          NPUIR_ARCHIVE_KEY: ${{ steps.npuir.outputs.archive_key }}
-          NPUIR_PATH: ${{ steps.npuir.outputs.path }}
-          NPUIR_BUILD_CONTRACT: ${{ env.NPUIR_BUILD_CONTRACT }}
         run: |
-          echo "::error::NPUIR preparation completed, but ${NPUIR_SHA} (${NPUIR_BUILD_CONTRACT}) is not available on this worker at ${NPUIR_PATH}"
-          echo "Required archive key: ${NPUIR_ARCHIVE_KEY}"
-          echo "Check that the NPUIR and joint-wheel jobs use the same worker-local archive."
-          exit 1
+          set -euo pipefail
+          actual_arch=$(uname -m)
+          if [[ "${actual_arch}" != "${NPUIR_TARGET_ARCH}" ]]; then
+            echo "::error::Runner architecture is ${actual_arch}, expected ${NPUIR_TARGET_ARCH}"
+            exit 1
+          fi
 
       - name: Check out CATCCOS and its pinned dependencies
         id: source
@@ -376,58 +398,163 @@ jobs:
           echo "worktree=${SOURCE_DIR}" >> "${GITHUB_OUTPUT}"
           echo "CATCCOS ${CATCCOS_SHA} prepared at ${SOURCE_DIR}"
 
-      - name: Create the CANN build container
-        id: container
-        uses: ./hardware-tools/.github/actions/create-ascend-container
+      - name: Select worker-local NPUIR for the embedded CATLASS
+        id: npuir
+        uses: ./.github/actions/npuir-local-archive
         with:
-          name: joint-wheel-${{ github.run_id }}-${{ github.run_attempt }}
-          worktree: ${{ steps.source.outputs.worktree }}
-          image-repository: catlass-dsl-lab
-          image-tag: ubuntu24-py312-rdv-v2
-          base-image: docker.m.daocloud.io/library/ubuntu:24.04
-          cann-root: /opt/cann_weekly/latest/ascend-toolkit
-          npuir-root: ${{ steps.npuir.outputs.path }}
-          expected-npuir-sha: ${{ needs.resolve.outputs.npuir_sha }}
+          operation: lookup
+          archive_root: ${{ env.NPUIR_ARCHIVE_ROOT }}
+          source_sha: ${{ needs.resolve.outputs.npuir_sha }}
+          target_arch: ${{ matrix.target_arch }}
+          build_contract: ${{ env.NPUIR_BUILD_CONTRACT }}
+          baseline_date: ${{ env.NPUIR_BASELINE_DATE }}
+          build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
+          legacy_postfix: ${{ env.NPUIR_LEGACY_POSTFIX }}
+          legacy_build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
 
-      - name: Build the joint wheel
-        id: build
+      - name: Require completed matching NPUIR archive
+        if: ${{ steps.npuir.outputs.cache_hit != 'true' }}
         shell: bash
         env:
-          WORKTREE: ${{ steps.container.outputs.worktree }}
-          CONTAINER: ${{ steps.container.outputs.container-name }}
+          NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
+          NPUIR_ARCHIVE_KEY: ${{ steps.npuir.outputs.archive_key }}
           NPUIR_PATH: ${{ steps.npuir.outputs.path }}
-          EXPECTED_VERSION: ${{ needs.resolve.outputs.package_version }}
+          NPUIR_BUILD_CONTRACT: ${{ env.NPUIR_BUILD_CONTRACT }}
+        run: |
+          echo "::error::NPUIR preparation completed, but ${NPUIR_SHA} (${NPUIR_BUILD_CONTRACT}) is not available on this worker at ${NPUIR_PATH}"
+          echo "Required archive key: ${NPUIR_ARCHIVE_KEY}"
+          echo "Check that the NPUIR and joint-wheel jobs for this architecture use the same worker-local archive."
+          exit 1
+
+      - name: Configure native build parallelism
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${NPUIR_TARGET_ARCH}" == aarch64 ]]; then
+            parallel_jobs=$(nproc)
+          else
+            parallel_jobs=64
+          fi
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=${parallel_jobs}" >> "${GITHUB_ENV}"
+          echo "${NPUIR_TARGET_ARCH} wheel build parallel jobs: ${parallel_jobs}"
+
+      - name: Prepare host Python for cibuildwheel
+        uses: astral-sh/setup-uv@0a73d6eb01c0201c8fc84847d0f4425b704ad66d
+        with:
+          version: '0.13.7'
+          python-version: '3.12'
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/dsl-host-python-${{ github.run_id }}-${{ github.run_attempt }}
+          no-project: true
+          enable-cache: false
+
+      - name: Build wheels
+        shell: bash
+        env:
+          CIBW_BUILD: ${{ needs.resolve.outputs.cibw_build }}
+          CIBW_ARCHS_LINUX: ${{ matrix.target_arch }}
+          # Same upstream digests shipped with cibuildwheel 4.2.1, served through the Quay mirror.
+          CIBW_MANYLINUX_X86_64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c
+          CIBW_MANYLINUX_AARCH64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f
+          CIBW_ENVIRONMENT_PASS_LINUX: CMAKE_BUILD_PARALLEL_LEVEL
+          CIBW_SKIP: "*-win32 *-i686 *-ppc64le *-s390x *-musllinux_*"
+          CIBW_BUILD_VERBOSITY: 1
+          # The CATCCOS root carries the pinned CATLASS and SHMEM trees; mount
+          # it read-only because only the project subtree is writable.
+          CIBW_CONTAINER_ENGINE: >-
+            docker; create_args:
+            -v ${{ steps.npuir.outputs.path }}:/opt/AscendNPU-IR:ro
+            -v ${{ env.SOURCE_DIR }}:/catccos:ro
+          # Upstream CMake checks only whether this legacy variable is defined.
+          # Wheel compilation does not consume CANN; bitcode is compiled at
+          # import time by ccec from the installed CANN.
+          CIBW_ENVIRONMENT: >-
+            CMAKE_BUILD_TYPE=Release
+            ASCEND_HOME_PATH=""
+            CATCCOS_ROOT=/catccos
+            CATLASS_ROOT=/catccos/3rdparty/catlass
+            TLA_DIST_DSL_SHMEM_ROOT=/catccos/3rdparty/shmem
+            CATLASS_DSL_PREBUILT_ASCENDNPU_IR=/opt/AscendNPU-IR
+            CATLASS_DSL_ASCENDNPU_IR_ROOT=/opt/AscendNPU-IR
+            CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=/opt/AscendNPU-IR/build/install
+            CC=/usr/bin/clang
+            CXX=/usr/bin/clang++
+            LDFLAGS=-fuse-ld=lld
+            SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=${{ needs.resolve.outputs.package_version }}
+            PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple
+            PIP_TRUSTED_HOST=repo.huaweicloud.com
+          # Import check only: the joint package must stay importable without
+          # CANN (device tests live in the CATCCOS CI). Run outside the source
+          # tree so the installed wheel, not /project/catccos, is imported.
+          CIBW_TEST_COMMAND: cd /tmp && python -c "import catccos.tla_dist, catlass"
+          CIBW_TEST_ENVIRONMENT: >-
+            PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple
+            PIP_TRUSTED_HOST=repo.huaweicloud.com
+          CIBW_BEFORE_ALL: |
+            set -eu
+
+            printf '[global]\nindex-url = https://repo.huaweicloud.com/repository/pypi/simple\ntrusted-host = repo.huaweicloud.com\n' > /etc/pip.conf
+            sed -i \
+              -e 's|^mirrorlist=|#mirrorlist=|g' \
+              -e 's|^# *baseurl=https://repo.almalinux.org/almalinux|baseurl=https://repo.huaweicloud.com/almalinux|g' \
+              /etc/yum.repos.d/*.repo
+            dnf clean all
+            dnf install -y --nobest \
+              "clang-19.1.7-2.module_el8.10.0+3990+33d0d926" \
+              "lld-19.1.7-2.module_el8.10.0+3990+33d0d926"
+
+            clang_version=$(/usr/bin/clang --version | sed -n "s/^clang version \([^ ]*\).*/\1/p" | head -1)
+            lld_version=$(/usr/bin/ld.lld --version | sed -n "s/^LLD \([^ ]*\).*/\1/p" | head -1)
+            case "${clang_version}:${lld_version}" in
+              19.*:19.*) ;;
+              *) echo "Expected clang/lld 19.x, got clang=${clang_version:-missing} lld=${lld_version:-missing}" >&2; exit 1 ;;
+            esac
+            /usr/bin/clang --version | head -1
+            /usr/bin/clang++ --version | head -1
+            /usr/bin/ld.lld --version | head -1
+
+            test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
+          PIP_INDEX_URL: https://repo.huaweicloud.com/repository/pypi/simple
+          PIP_TRUSTED_HOST: repo.huaweicloud.com
         run: |
           set -euo pipefail
 
-          dsl_root="${WORKTREE}/python/tla_dist_dsl"
-          build_env=(
-            "CATLASS_ROOT=${WORKTREE}/3rdparty/catlass"
-            "TLA_DIST_DSL_SHMEM_ROOT=${WORKTREE}/3rdparty/shmem"
-            "CATLASS_DSL_ASCENDNPU_IR_ROOT=${NPUIR_PATH}"
-            "CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=${NPUIR_PATH}/build/install"
-            "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=${EXPECTED_VERSION}"
-          )
-          if [[ -f /.dockerenv ]]; then
-            for assignment in "${build_env[@]}"; do
-              export "${assignment}"
-            done
-            ( cd "${dsl_root}" && bash build.sh --release )
-          else
-            exec_args=()
-            for assignment in "${build_env[@]}"; do
-              exec_args+=(--env "${assignment}")
-            done
-            docker exec -i "${exec_args[@]}" "${CONTAINER}" \
-              bash -c 'cd "$0" && bash build.sh --release' "${dsl_root}"
+          cibw_venv="${RUNNER_TEMP}/cibuildwheel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if [[ -e "${cibw_venv}" ]]; then
+            echo "::error::Per-run cibuildwheel environment already exists: ${cibw_venv}"
+            exit 1
           fi
+
+          host_python=""
+          for candidate in python3.11 python3.12 python3.13 python3.14 python3.15 python3; do
+            candidate_path=$(command -v "${candidate}" || true)
+            if [[ -n "${candidate_path}" ]] && \
+               "${candidate_path}" -c 'import sys; raise SystemExit(sys.version_info < (3, 11))'; then
+              host_python="${candidate_path}"
+              break
+            fi
+          done
+          if [[ -z "${host_python}" ]]; then
+            echo "::error::cibuildwheel 4.2.1 requires an installed host Python >= 3.11"
+            exit 1
+          fi
+          echo "Using host Python: $("${host_python}" --version 2>&1) (${host_python})"
+
+          "${host_python}" -m venv "${cibw_venv}"
+          "${cibw_venv}/bin/python" -m pip install \
+            --disable-pip-version-check \
+            "cibuildwheel==4.2.1"
+          "${cibw_venv}/bin/python" -m cibuildwheel \
+            "${SOURCE_DIR}/python/tla_dist_dsl" \
+            --output-dir "${SOURCE_DIR}/wheelhouse"
 
       - name: Verify the wheel payload
         id: wheel
         shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.resolve.outputs.package_version }}
-          TARGET_ARCH: ${{ steps.arch.outputs.target_arch }}
+          TARGET_ARCH: ${{ matrix.target_arch }}
+          PYTHON_VERSIONS: ${{ needs.resolve.outputs.python_versions }}
           CATCCOS_SHA: ${{ needs.resolve.outputs.catccos_sha }}
           CATLASS_SHA: ${{ needs.resolve.outputs.catlass_sha }}
           SHMEM_SHA: ${{ needs.resolve.outputs.shmem_sha }}
@@ -436,133 +563,66 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          wheels=("${SOURCE_DIR}/python/tla_dist_dsl/dist/"*.whl)
-          if (( ${#wheels[@]} != 1 )); then
-            echo "::error::Expected exactly one joint wheel, found ${#wheels[@]}"
+          wheels=("${SOURCE_DIR}"/wheelhouse/*.whl)
+          if (( ${#wheels[@]} == 0 )); then
+            echo "::error::cibuildwheel completed without producing any wheels"
             exit 1
           fi
-          python3 hardware-tools/scripts/joint_wheel.py verify "${wheels[0]}" \
-            --version "${EXPECTED_VERSION}" --arch "${TARGET_ARCH}"
+          python3 scripts/wheel_build_selection.py verify "${wheels[@]}"
+          for wheel in "${wheels[@]}"; do
+            python3 scripts/joint_wheel.py verify "${wheel}" \
+              --version "${EXPECTED_VERSION}" --arch "${TARGET_ARCH}"
+          done
 
-          metadata="${SOURCE_DIR}/python/tla_dist_dsl/dist/joint-wheel-metadata-${TARGET_ARCH}.json"
-          printf '{"package_version":"%s","catccos_sha":"%s","catlass_sha":"%s","shmem_sha":"%s","npuir_sha":"%s","target_arch":"%s","wheel":"%s"}\n' \
+          wheel_names=()
+          for wheel in "${wheels[@]}"; do
+            wheel_names+=("$(basename "${wheel}")")
+          done
+          wheel_files=$(IFS=,; echo "${wheel_names[*]}")
+          metadata="${SOURCE_DIR}/wheelhouse/joint-wheel-metadata-${TARGET_ARCH}.json"
+          printf '{"package_version":"%s","catccos_sha":"%s","catlass_sha":"%s","shmem_sha":"%s","npuir_sha":"%s","target_arch":"%s","wheel_files":"%s"}\n' \
             "${EXPECTED_VERSION}" "${CATCCOS_SHA}" "${CATLASS_SHA}" "${SHMEM_SHA}" \
-            "${NPUIR_SHA}" "${TARGET_ARCH}" "$(basename "${wheels[0]}")" > "${metadata}"
-          echo "wheel=${wheels[0]}" >> "${GITHUB_OUTPUT}"
-          ls -lh -- "${wheels[0]}" "${metadata}"
-
-      - name: Smoke-test the installed wheel
-        shell: bash
-        env:
-          WORKTREE: ${{ steps.container.outputs.worktree }}
-          CONTAINER: ${{ steps.container.outputs.container-name }}
-          WHEEL: ${{ steps.wheel.outputs.wheel }}
-        run: |
-          set -euo pipefail
-
-          smoke='
-          import json
-          from pathlib import Path
-
-          import catccos
-          import catccos.tla_dist
-          import catccos.tla_dist._pipeline  # noqa: F401
-          import catlass
-          from catlass import execution
-          from catlass._mlir import ir  # noqa: F401
-
-          package = Path(catccos.tla_dist.__file__).resolve().parent
-          for relative in (
-              "bc/shmem.aiv.c310.bc",
-              "bc/shmem.mix_aiv.c310.bc",
-              "bin/TlaDistCompile",
-          ):
-              path = package / relative
-              assert path.is_file(), f"missing package resource: {path}"
-          if execution._find_hivmc_a5() is None:
-              raise SystemExit("hivmc-a5 is unavailable; install a matching CANN toolkit")
-          print(json.dumps({
-              "catlass": catlass.__version__,
-              "catccos": catccos.tla_dist.__version__,
-              "package": str(package),
-          }, sort_keys=True))
-          '
-          # WORKTREE is the source path inside the execution environment, so
-          # the wheel must be addressed through that mount, not host paths.
-          wheel_path="${WORKTREE}/python/tla_dist_dsl/dist/$(basename "${WHEEL}")"
-          test_file="${WORKTREE}/python/tla_dist_dsl/tests/test_kernel_compilation.py"
-          [[ -f "${wheel_path}" ]] || {
-            echo "::error::Wheel is not available in the execution environment: ${wheel_path}"
-            exit 1
-          }
-          run_python=(
-            python -m pip install --disable-pip-version-check --no-deps
-            --force-reinstall --no-index "${wheel_path}"
-          )
-          if [[ -f /.dockerenv ]]; then
-            "${run_python[@]}"
-            ( cd /tmp && python -c "${smoke}" )
-            ( cd /tmp && python -m pytest -q "${test_file}" )
-          else
-            docker exec -i "${CONTAINER}" \
-              python -m pip install --disable-pip-version-check --no-deps \
-                --force-reinstall --no-index "${wheel_path}"
-            docker exec -i "${CONTAINER}" bash -c 'cd /tmp && python -c "$0"' "${smoke}"
-            docker exec -i "${CONTAINER}" bash -c 'cd /tmp && python -m pytest -q "$0"' "${test_file}"
-          fi
+            "${NPUIR_SHA}" "${TARGET_ARCH}" "${wheel_files}" > "${metadata}"
+          echo "wheel_files=${wheel_files}" >> "${GITHUB_OUTPUT}"
+          ls -lh -- "${wheels[@]}" "${metadata}"
 
       - name: Upload the joint wheel
         uses: actions/upload-artifact@v4
         with:
-          name: joint-wheels-${{ steps.arch.outputs.target_arch }}
+          name: joint-wheels-${{ matrix.target_arch }}
           path: |
-            ${{ steps.wheel.outputs.wheel }}
-            ${{ env.SOURCE_DIR }}/python/tla_dist_dsl/dist/joint-wheel-metadata-${{ steps.arch.outputs.target_arch }}.json
+            ${{ env.SOURCE_DIR }}/wheelhouse/*.whl
+            ${{ env.SOURCE_DIR }}/wheelhouse/joint-wheel-metadata-${{ matrix.target_arch }}.json
           if-no-files-found: error
           retention-days: ${{ inputs.artifact_retention_days || 30 }}
 
-      - name: Clean up the build container and sources
+      - name: Clean up per-run wheel sources
         if: ${{ always() }}
         shell: bash
-        env:
-          CONTAINER_NAME: ${{ steps.container.outputs.container-name }}
         run: |
           set -euo pipefail
 
-          workspace=$(realpath -e "${GITHUB_WORKSPACE}")
-          expected="${workspace}/.joint-work/catccos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          [[ "${GITHUB_RUN_ID}" =~ ^[1-9][0-9]*$ && "${GITHUB_RUN_ATTEMPT}" =~ ^[1-9][0-9]*$ ]]
-          [[ ! -L "${SOURCE_DIR}" && "$(realpath -m "${SOURCE_DIR}")" == "${expected}" ]] || {
-            echo '::error::Refusing to clean an unexpected source directory'
-            exit 1
-          }
-          if [[ -n "${CONTAINER_NAME}" ]]; then
-            [[ "${CONTAINER_NAME}" == "joint-wheel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
-          fi
-          if [[ -n "${CONTAINER_NAME}" ]] && docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
-            docker rm --force "${CONTAINER_NAME}"
-          fi
-          if [[ -d "${SOURCE_DIR}" ]]; then
-            if [[ "$(id -u)" == 0 ]]; then
-              rm -rf --one-file-system -- "${SOURCE_DIR}"
-            else
-              sudo -n rm -rf --one-file-system -- "${SOURCE_DIR}"
-            fi
-          fi
+          expected_prefix="${GITHUB_WORKSPACE}/.joint-work/catccos-${GITHUB_RUN_ID}-"
+          case "${SOURCE_DIR}" in
+            "${expected_prefix}"*) rm -rf -- "${SOURCE_DIR}" ;;
+            *) echo "::error::Refusing to clean unexpected path: ${SOURCE_DIR}"; exit 1 ;;
+          esac
 
   notify:
     name: Build summary
-    needs: [resolve, build]
+    needs: [resolve, npuir, build]
     runs-on: ubuntu-latest
     if: ${{ github.ref == 'refs/heads/main' && always() }}
     env:
       RESOLVE_RESULT: ${{ needs.resolve.result }}
+      NPUIR_RESULT: ${{ needs.npuir.result }}
       BUILD_RESULT: ${{ needs.build.result }}
       CATCCOS_SHA: ${{ needs.resolve.outputs.catccos_sha }}
       CATLASS_SHA: ${{ needs.resolve.outputs.catlass_sha }}
       SHMEM_SHA: ${{ needs.resolve.outputs.shmem_sha }}
       NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
       PACKAGE_VERSION: ${{ needs.resolve.outputs.package_version }}
+      PYTHON_VERSIONS: ${{ needs.resolve.outputs.python_versions }}
 
     steps:
       - name: Write build summary
@@ -574,6 +634,7 @@ jobs:
             echo "## Joint CATLASS + CATCCOS wheel"
             echo
             echo "- Resolve: ${RESOLVE_RESULT}"
+            echo "- NPUIR preparation: ${NPUIR_RESULT}"
             echo "- Build: ${BUILD_RESULT}"
             if [[ "${BUILD_RESULT}" == success ]]; then
               echo "- Package version: ${PACKAGE_VERSION}"
@@ -581,7 +642,9 @@ jobs:
               echo "- CATLASS commit: ${CATLASS_SHA}"
               echo "- ACLSHMEM commit: ${SHMEM_SHA}"
               echo "- AscendNPU-IR commit: ${NPUIR_SHA}"
+              echo "- Python versions: ${PYTHON_VERSIONS}"
               echo "- Artifact: joint-wheels-<architecture>"
+              echo "- Device bitcode is compiled at import time; the wheel ships the JIT inputs."
             else
               echo
               echo "> The build did not produce a complete joint wheel."

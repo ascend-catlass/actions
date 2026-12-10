@@ -3,6 +3,11 @@
 The workflow resolves source revisions with Git. This module owns the two
 contracts that are cheaper to keep in Python: the PEP 440 version derived from
 CATLASS release tags and the payload a usable wheel must contain.
+
+The wheel does not carry device bitcode. It carries the JIT inputs for
+``catccos.bc_compile`` (the five SHMEM stub sources plus the CATCCOS and
+pinned ACLSHMEM header trees) and the ``TlaDistCompile.json`` sidecar that
+describes the RDMA backend the compiler was configured with.
 """
 from __future__ import annotations
 
@@ -18,15 +23,30 @@ STABLE_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 EXACT_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 BUILD_DAY = re.compile(r"[0-9]{8}")
 
+BC_INPUT_ROOT = "catccos/tla_dist/bc_inputs/"
+STUB_MODULES = ("amo", "collective", "direct", "mem", "rma")
+SIDECAR_MEMBER = "catccos/tla_dist/bin/TlaDistCompile.json"
+RDMA_BACKENDS = {"NONE", "XSCALE", "HNS_1825"}
+
 REQUIRED_MEMBERS = (
     "catlass/__init__.py",
     "catlass/_version.py",
     "catccos/__init__.py",
     "catccos/tla_dist/__init__.py",
     "catccos/tla_dist/bin/TlaDistCompile",
-    "catccos/tla_dist/bin/TlaDistCompile.json",
-    "catccos/tla_dist/bc/shmem.aiv.c310.bc",
-    "catccos/tla_dist/bc/shmem.mix_aiv.c310.bc",
+    SIDECAR_MEMBER,
+    BC_INPUT_ROOT + "catccos/include/catccos/catccos.hpp",
+    BC_INPUT_ROOT + "shmem/include/shmem.h",
+    *(f"{BC_INPUT_ROOT}stubs/Vector/{module}.cpp" for module in STUB_MODULES),
+)
+# Trees the import-time JIT compiles against. At least one staged input must
+# exist in each, otherwise the wheel would only fail later on a user machine.
+REQUIRED_TREES = (
+    BC_INPUT_ROOT + "catccos/include/catccos/",
+    BC_INPUT_ROOT + "shmem/include/",
+    BC_INPUT_ROOT + "shmem/src/device/",
+    "catlass/include/catlass/",
+    "catlass/csrc/mlir/bc/",
 )
 # Native payloads carry the interpreter/LLVM version in their file name.
 REQUIRED_PATTERNS = (
@@ -40,6 +60,43 @@ FORBIDDEN_MEMBERS = (
     # library is what _pipeline resolves through its RUNPATH.
     "catlass/_mlir/_mlir_libs/libCatlassAggregateCAPI.so",
 )
+
+
+def _platform_matches(platform_tag: str, arch: str) -> bool:
+    """Accept a raw Linux tag or the manylinux tag cibuildwheel repairs to."""
+    if platform_tag == f"linux_{arch}":
+        return True
+    return re.fullmatch(rf"manylinux[0-9_]*_{re.escape(arch)}", platform_tag) is not None
+
+
+def _verify_sidecar(archive: zipfile.ZipFile) -> None:
+    """Validate the compiler/JIT configuration shared by the wheel."""
+    try:
+        config = json.loads(archive.read(SIDECAR_MEMBER).decode("utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{SIDECAR_MEMBER} is not valid JSON: {error}") from error
+    if not isinstance(config, dict):
+        raise ValueError(f"{SIDECAR_MEMBER} must contain a JSON object")
+    if config.get("bc_schema") != 1:
+        raise ValueError(
+            f"{SIDECAR_MEMBER} must declare bc_schema 1, got {config.get('bc_schema')!r}"
+        )
+    if config.get("rdma_backend") not in RDMA_BACKENDS:
+        raise ValueError(
+            f"{SIDECAR_MEMBER} has an unsupported rdma_backend: {config.get('rdma_backend')!r}"
+        )
+    pi_on_chip = config.get("pi_on_chip")
+    if not isinstance(pi_on_chip, int) or isinstance(pi_on_chip, bool):
+        raise ValueError(f"{SIDECAR_MEMBER} must declare an integer pi_on_chip")
+    defines = config.get("bc_defines")
+    if (
+        not isinstance(defines, list)
+        or not defines
+        or any(not isinstance(item, str) or not item.startswith("-D") for item in defines)
+    ):
+        raise ValueError(f"{SIDECAR_MEMBER} must declare a nonempty list of -D defines")
+    if not any(item.startswith("-DTLA_DIST_ENABLE_RDMA=") for item in defines):
+        raise ValueError(f"{SIDECAR_MEMBER} must define TLA_DIST_ENABLE_RDMA")
 
 
 def resolve_version(requested: str, tags, build_day: str) -> str:
@@ -77,9 +134,10 @@ def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: st
         raise ValueError(f"Unexpected distribution {distribution}; expected {DISTRIBUTION}")
     if expected_version and version != expected_version:
         raise ValueError(f"Unexpected wheel version {version}; expected {expected_version}")
-    if expected_arch and platform_tag != f"linux_{expected_arch}":
+    if expected_arch and not _platform_matches(platform_tag, expected_arch):
         raise ValueError(
-            f"Unexpected wheel platform {platform_tag}; expected linux_{expected_arch}"
+            f"Unexpected wheel platform {platform_tag}; expected linux_{expected_arch} "
+            f"or manylinux_*_{expected_arch}"
         )
 
     with zipfile.ZipFile(path) as archive:
@@ -88,17 +146,37 @@ def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: st
         missing = [member for member in REQUIRED_MEMBERS if member not in names]
         if missing:
             raise ValueError("Wheel is missing required members: " + ", ".join(missing))
+        for prefix in REQUIRED_TREES:
+            if not any(
+                member.startswith(prefix) and not member.endswith("/") for member in members
+            ):
+                raise ValueError(
+                    f"Wheel is missing the JIT input tree {prefix}; "
+                    "device bitcode could not be compiled at import time"
+                )
         for pattern in REQUIRED_PATTERNS:
             if not any(pattern.fullmatch(member) for member in members):
                 raise ValueError(f"Wheel is missing a required payload matching {pattern.pattern}")
         forbidden = [member for member in FORBIDDEN_MEMBERS if member in names]
         if forbidden:
             raise ValueError("Wheel contains forbidden members: " + ", ".join(forbidden))
+        bitcode = [
+            member
+            for member in members
+            if member.endswith(".bc") or member.startswith("catccos/tla_dist/bc/")
+        ]
+        if bitcode:
+            raise ValueError(
+                "Wheel must not contain build-time device bitcode: "
+                + ", ".join(bitcode[:5])
+            )
         cache_files = [
             member for member in members if "__pycache__/" in member or member.endswith(".pyc")
         ]
         if cache_files:
             raise ValueError("Wheel contains Python cache files: " + ", ".join(cache_files[:5]))
+
+        _verify_sidecar(archive)
 
         version_source = archive.read("catlass/_version.py").decode("utf-8")
         if expected_version and f'"{expected_version}"' not in version_source:
