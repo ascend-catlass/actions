@@ -158,6 +158,13 @@ jobs:
     timeout-minutes: 90
     env:
       RDV_CONTAINER: catlass-rdv-${{ github.run_id }}-${{ github.run_attempt }}
+      # The self-hosted link to pypi.org times out. Every pip in this job
+      # (container creation, dependency prep and the CATLASS build) uses the
+      # Huawei Cloud mirror; the container creation also exports these into the
+      # disposable container so `docker exec python ...` inherits them.
+      PIP_INDEX_URL: https://repo.huaweicloud.com/repository/pypi/simple
+      PIP_TRUSTED_HOST: repo.huaweicloud.com
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
     steps:
       - name: Download tools prepared for this run
