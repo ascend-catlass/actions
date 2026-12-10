@@ -64,7 +64,9 @@ on:
         default: dev
         type: string
 
-run-name: Build joint CATLASS + CATCCOS wheel from ${{ inputs.pr_number != '' && format('CATCCOS PR #{0}', inputs.pr_number) || inputs.catccos_ref || 'master' }}
+# Quote the whole scalar: the plain form treats " #" as a YAML comment and
+# silently truncates the expression.
+run-name: "Build joint CATLASS + CATCCOS wheel from ${{ inputs.pr_number != '' && format('CATCCOS PR #{0}', inputs.pr_number) || inputs.catccos_ref || 'master' }}"
 
 env:
   ATOMGIT_CATCCOS_URL: https://atomgit.com/cann/catccos.git

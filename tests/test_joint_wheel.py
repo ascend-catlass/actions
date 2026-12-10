@@ -173,6 +173,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(inputs["package_version"]["default"], "dev")
         self.assertNotIn("catlass_ref", inputs)
 
+    def test_run_name_is_a_complete_expression(self):
+        value = self.config["run-name"]
+        self.assertEqual(value.count("${{"), value.count("}}"))
+        self.assertIn("CATCCOS PR #", value)
+
     def test_reusable_outputs_cover_the_dependency_chain(self):
         outputs = triggers(self.config)["workflow_call"]["outputs"]
         self.assertEqual(
