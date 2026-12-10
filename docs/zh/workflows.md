@@ -23,11 +23,14 @@ Action 完成一个可复用步骤，工作流把多个步骤排成完整流程�
 
 定时表达式使用 UTC；表格已换算为北京时间。定时任务的实际启动可能排队。业务 job 均要求 `main` 分支，手动选择其他分支不会执行业务任务。PR 检查只测试和构建文档，不发布评论。
 
-联合包流水线 `build-joint-wheel.yml` 从 AtomGit `cann/catccos` 的 `master`、分支、tag、精确提交或 PR 编号构建一个 wheel：
+联合包流水线 `build-joint-wheel.yml` 从 AtomGit `cann/catccos` 的 `master`、分支、tag、精确提交或 PR 编号构建 wheel：
 CATLASS 与 SHMEM 由 CATCCOS 的 submodule gitlink 固定，CATLASS 再固定 NPUIR 提交。
-流水线在 `ascend950` 自托管构建机上选择与该 NPUIR 提交匹配的本地归档，挂载 weekly CANN 后在容器内执行
-`python/tla_dist_dsl/build.sh --release`，使用镜像内的 Python 3.12 生成 cp312 wheel。产物 `joint-wheels-<arch>` 包含 wheel 与依赖元数据；
-发布前先校验 wheel 内同时存在 `catlass/` 与 `catccos/`，再在容器中安装 wheel 并运行 kernel 编译测试。
+流水线先准备该 NPUIR 提交，再在 `ascend-catlass-dsl-build` 的 x86_64 与 aarch64 构建机上用 cibuildwheel
+构建 `python/tla_dist_dsl`，生成所选 Python 版本的 wheel。构建过程不挂载 CANN：wheel 随包分发 SHMEM stub
+源码、CATCCOS 头文件和固定版本的 ACLSHMEM 头文件树，`catccos.bc_compile` 在用户侧 import 时用已安装的
+CANN 编译设备 bitcode。产物 `joint-wheels-<arch>` 包含每个所选 Python 的一份 wheel 与依赖元数据；
+发布前校验 `catlass/` 与 `catccos/` 完整、所有 import 时 JIT 输入与 `TlaDistCompile.json` 齐备，
+且包内不含构建期 `.bc`。设备与 kernel 测试保留在 CATCCOS CI，本流水线只编包和校验 payload。
 
 ## PR 编包
 

@@ -88,14 +88,16 @@ Publication uses AtomGit's [inline comment endpoint](https://docs.atomgit.com/en
 
 See [build and runner operations](operations.md) and individual [Action guides](index.md). Schedules may queue. Production jobs execute from main; the documentation PR check only tests and builds the site.
 
-`build-joint-wheel.yml` builds one wheel from an AtomGit `cann/catccos` branch, tag, exact commit or PR number.
-The CATCCOS gitlinks pin CATLASS and SHMEM, and CATLASS pins the required NPUIR commit. On an
-`ascend950` self-hosted worker the pipeline selects the matching worker-local NPUIR archive, mounts
-the weekly CANN toolkit, and runs `python/tla_dist_dsl/build.sh --release` inside the container.
-The build uses the image's Python 3.12 and produces a cp312 wheel. The `joint-wheels-<arch>` artifact
-carries the wheel and dependency metadata. Before upload the
-pipeline checks that both `catlass/` and `catccos/` are present, then installs the wheel in the
-container and runs the kernel compilation tests.
+`build-joint-wheel.yml` builds wheels from an AtomGit `cann/catccos` branch, tag, exact commit or PR number.
+The CATCCOS gitlinks pin CATLASS and SHMEM, and CATLASS pins the required NPUIR commit. The pipeline
+prepares that NPUIR commit, then builds `python/tla_dist_dsl` with cibuildwheel for the selected
+Python versions on the `ascend-catlass-dsl-build` x86_64 and aarch64 workers. The wheel build does not
+mount CANN: the package ships the SHMEM stub sources, the CATCCOS headers and the pinned ACLSHMEM header
+tree, and `catccos.bc_compile` compiles the device bitcode at import time from the user's CANN toolkit.
+The `joint-wheels-<arch>` artifact carries one wheel per selected Python plus dependency metadata. Before
+upload the pipeline checks that `catlass/` and `catccos/` are complete, that every import-time JIT input
+and the `TlaDistCompile.json` sidecar are present, and that no build-time `.bc` file is packaged. Device
+and kernel tests stay in the CATCCOS CI; this pipeline only packages and validates the wheel.
 
 ## Read the Docs daily builds
 
