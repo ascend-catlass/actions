@@ -131,6 +131,26 @@ class ContainerResourceLimitTests(unittest.TestCase):
         self.assertNotIn("--cpus", result.stdout)
         self.assertNotIn("--memory", result.stdout)
 
+    def test_action_forwards_an_explicit_npuir_commit(self):
+        text = ACTION.read_text(encoding="utf-8")
+        self.assertRegex(text, r"expected-npuir-sha:\n(?:.*\n)*?\s+default: ''")
+        self.assertIn(
+            "CATLASS_DSL_EXPECTED_NPUIR_SHA: ${{ inputs.expected-npuir-sha }}", text
+        )
+
+    def test_explicit_npuir_commit_is_forwarded_to_the_container(self):
+        sha = "693abf31f3d88d13d30d9578fcf6513b90c0ee33"
+        result = run_script(self._tmp.name, {"CATLASS_DSL_EXPECTED_NPUIR_SHA": sha})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CATLASS_DSL_EXPECTED_NPUIR_SHA=" + sha, result.stdout)
+
+    def test_explicit_npuir_commit_must_be_a_full_commit(self):
+        for bad in ["693abf31", "z" * 40, "693abf31f3d88d13d30d9578fcf6513b90c0ee3"]:
+            with self.subTest(sha=bad):
+                result = run_script(self._tmp.name, {"CATLASS_DSL_EXPECTED_NPUIR_SHA": bad})
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("expected-npuir-sha must be", result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

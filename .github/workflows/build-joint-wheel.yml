@@ -1,0 +1,587 @@
+name: Build joint ascend-catlass wheel
+
+on:
+  workflow_call:
+    inputs:
+      catccos_ref:
+        description: AtomGit CATCCOS branch, tag, or exact commit to build
+        required: false
+        default: master
+        type: string
+      package_version:
+        description: Use dev to derive a nightly version, or pass the exact stable version from a CATLASS release tag
+        required: false
+        default: dev
+        type: string
+      pr_number:
+        description: Optional AtomGit CATCCOS PR number; when set, catccos_ref is ignored
+        required: false
+        default: ''
+        type: string
+      artifact_retention_days:
+        description: Days to retain the built wheel and metadata
+        required: false
+        default: 30
+        type: number
+    outputs:
+      catccos_sha:
+        description: Exact CATCCOS commit used for the build
+        value: ${{ jobs.resolve.outputs.catccos_sha }}
+      catlass_sha:
+        description: Exact embedded CATLASS commit used for the build
+        value: ${{ jobs.resolve.outputs.catlass_sha }}
+      shmem_sha:
+        description: Exact ACLSHMEM commit used for the build
+        value: ${{ jobs.resolve.outputs.shmem_sha }}
+      npuir_sha:
+        description: Exact AscendNPU-IR gitlink required by the embedded CATLASS
+        value: ${{ jobs.resolve.outputs.npuir_sha }}
+      package_version:
+        description: Resolved PEP 440 package version
+        value: ${{ jobs.resolve.outputs.package_version }}
+    secrets:
+      ATOMGIT_TOKEN:
+        description: Preferred AtomGit token; falls back to the legacy secret
+        required: false
+      GITCODE_TOKEN:
+        description: Legacy token accepted when ATOMGIT_TOKEN is empty
+        required: false
+  workflow_dispatch:
+    inputs:
+      catccos_ref:
+        description: AtomGit CATCCOS branch, tag, or exact commit to build
+        required: true
+        default: master
+        type: string
+      pr_number:
+        description: Optional AtomGit CATCCOS PR number; when set, catccos_ref is ignored
+        required: false
+        default: ''
+        type: string
+      package_version:
+        description: Use dev to derive a nightly version, or pass an exact MAJOR.MINOR.PATCH version with the matching CATLASS tag
+        required: false
+        default: dev
+        type: string
+
+run-name: Build joint CATLASS + CATCCOS wheel from ${{ inputs.pr_number != '' && format('CATCCOS PR #{0}', inputs.pr_number) || inputs.catccos_ref || 'master' }}
+
+env:
+  ATOMGIT_CATCCOS_URL: https://atomgit.com/cann/catccos.git
+  ATOMGIT_CATLASS_URL: https://atomgit.com/cann/catlass.git
+  ATOMGIT_SHMEM_URL: https://atomgit.com/cann/shmem.git
+  NPUIR_ARCHIVE_ROOT: /opt/AscendNPU-IR
+  NPUIR_BUILD_FINGERPRINT: clang-19.1.7+lld-19.1.7
+  NPUIR_BUILD_CONTRACT: clang19-lld19-release-rtti-assert-triton-zstd-off-v1
+  NPUIR_BASELINE_DATE: "20261013"
+  NPUIR_LEGACY_POSTFIX: "20260930"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: joint-wheel-${{ inputs.pr_number || inputs.catccos_ref || 'master' }}-${{ inputs.package_version || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Resolve CATCCOS, CATLASS, SHMEM and NPUIR revisions
+    runs-on: ubuntu-latest
+    outputs:
+      catccos_sha: ${{ steps.source.outputs.catccos_sha }}
+      catlass_sha: ${{ steps.source.outputs.catlass_sha }}
+      shmem_sha: ${{ steps.source.outputs.shmem_sha }}
+      npuir_sha: ${{ steps.source.outputs.npuir_sha }}
+      package_version: ${{ steps.source.outputs.package_version }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Reusable callers may live in another repository; always take the
+          # resolver script from this repository's main branch.
+          repository: ascend-catlass/actions
+          ref: main
+          persist-credentials: false
+
+      - name: Validate the requested build
+        id: selection
+        shell: bash
+        env:
+          CATCCOS_REF: ${{ inputs.catccos_ref || 'master' }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REQUESTED_VERSION: ${{ inputs.package_version || 'dev' }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "${PR_NUMBER}" ]]; then
+            [[ "${PR_NUMBER}" =~ ^[1-9][0-9]{0,9}$ ]] || {
+              echo "::error::pr_number must be a positive AtomGit PR number"
+              exit 1
+            }
+            [[ "${REQUESTED_VERSION}" == dev ]] || {
+              echo "::error::PR builds must use the dev package version"
+              exit 1
+            }
+          fi
+          [[ "${CATCCOS_REF}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || {
+            echo "::error::catccos_ref must be a plain branch, tag, or commit name"
+            exit 1
+          }
+          [[ "${REQUESTED_VERSION}" == dev || "${REQUESTED_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::package_version must be dev or MAJOR.MINOR.PATCH, got: ${REQUESTED_VERSION}"
+            exit 1
+          }
+          {
+            echo "catccos_ref=${CATCCOS_REF}"
+            echo "pr_number=${PR_NUMBER}"
+            echo "requested_version=${REQUESTED_VERSION}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve exact source revisions and package version
+        id: source
+        shell: bash
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
+          CATCCOS_REF: ${{ inputs.catccos_ref || 'master' }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          REQUESTED_VERSION: ${{ inputs.package_version || 'dev' }}
+          CATCCOS_URL: ${{ env.ATOMGIT_CATCCOS_URL }}
+          CATLASS_URL: ${{ env.ATOMGIT_CATLASS_URL }}
+        run: |
+          set -euo pipefail
+
+          source_dir="${RUNNER_TEMP}/catccos-resolve-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          catlass_dir="${RUNNER_TEMP}/catlass-resolve-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          askpass="${RUNNER_TEMP}/atomgit-askpass-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sh"
+          trap 'rm -rf -- "${source_dir}" "${catlass_dir}"; rm -f -- "${askpass}"' EXIT
+          # shellcheck disable=SC2016
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'case "$1" in' \
+            '  *Username*) printf "%s\\n" "x-oauth-basic" ;;' \
+            '  *Password*) printf "%s\\n" "${ATOMGIT_TOKEN}" ;;' \
+            'esac' > "${askpass}"
+          chmod 700 "${askpass}"
+
+          git init --quiet "${source_dir}"
+          git -C "${source_dir}" remote add origin "${CATCCOS_URL}"
+          if [[ -n "${PR_NUMBER}" ]]; then
+            GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+              git -C "${source_dir}" fetch --quiet --depth 1 origin \
+                "+refs/merge-requests/${PR_NUMBER}/head:refs/remotes/origin/pr-head"
+            git -C "${source_dir}" checkout --quiet --detach refs/remotes/origin/pr-head
+          else
+            GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+              git -C "${source_dir}" fetch --quiet --depth 1 origin "${CATCCOS_REF}"
+            git -C "${source_dir}" checkout --quiet --detach FETCH_HEAD
+          fi
+          catccos_sha=$(git -C "${source_dir}" rev-parse HEAD)
+
+          read_gitlink() {
+            local path=$1 mode type sha name
+            read -r mode type sha name <<< "$(git -C "${source_dir}" ls-tree HEAD "${path}")"
+            [[ "${mode}" == 160000 && "${type}" == commit && \
+               "${name}" == "${path}" && "${sha}" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "::error::CATCCOS ${catccos_sha} has no valid ${path} gitlink"
+              exit 1
+            }
+            printf '%s\n' "${sha}"
+          }
+          catlass_sha=$(read_gitlink 3rdparty/catlass)
+          shmem_sha=$(read_gitlink 3rdparty/shmem)
+
+          git init --quiet "${catlass_dir}"
+          git -C "${catlass_dir}" remote add origin "${CATLASS_URL}"
+          GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+            git -C "${catlass_dir}" fetch --quiet --depth 1 origin "${catlass_sha}"
+          git -C "${catlass_dir}" checkout --quiet --detach FETCH_HEAD
+          [[ "$(git -C "${catlass_dir}" rev-parse HEAD)" == "${catlass_sha}" ]] || {
+            echo "::error::Fetched CATLASS HEAD does not match the CATCCOS gitlink"
+            exit 1
+          }
+          read -r npuir_mode npuir_type npuir_sha npuir_path <<< "$(
+            git -C "${catlass_dir}" ls-tree HEAD python/tla_dsl/3rdparty/AscendNPU-IR
+          )"
+          if [[ "${npuir_mode}" != 160000 || "${npuir_type}" != commit || \
+                ! "${npuir_sha}" =~ ^[0-9a-f]{40}$ || \
+                "${npuir_path}" != python/tla_dsl/3rdparty/AscendNPU-IR ]]; then
+            echo "::error::CATLASS ${catlass_sha} does not contain a valid AscendNPU-IR gitlink"
+            exit 1
+          fi
+
+          tags_file="${RUNNER_TEMP}/catlass-tags-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+            git ls-remote --tags --refs "${CATLASS_URL}" 'v*' |
+            awk '{sub("^refs/tags/", "", $2); print $2}' > "${tags_file}"
+
+          build_day=$(TZ=Asia/Shanghai date +%Y%m%d)
+          package_version=$(python3 scripts/joint_wheel.py version \
+            "${REQUESTED_VERSION}" "${tags_file}" "${build_day}")
+
+          if [[ "${REQUESTED_VERSION}" != dev ]]; then
+            tag_line=$(
+              GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+                git ls-remote --exit-code --refs "${CATLASS_URL}" \
+                  "refs/tags/v${REQUESTED_VERSION}" || true
+            )
+            tag_sha=${tag_line%%[[:space:]]*}
+            if [[ "${tag_sha}" != "${catlass_sha}" ]]; then
+              echo "::error::Stable version ${REQUESTED_VERSION} requires CATLASS tag v${REQUESTED_VERSION} at ${catlass_sha}, got: ${tag_sha:-missing}"
+              exit 1
+            fi
+          fi
+
+          if [[ -n "${PR_NUMBER}" ]]; then
+            package_version="${package_version}+pr${PR_NUMBER}.g${catccos_sha:0:12}"
+          fi
+
+          {
+            echo "catccos_sha=${catccos_sha}"
+            echo "catlass_sha=${catlass_sha}"
+            echo "shmem_sha=${shmem_sha}"
+            echo "npuir_sha=${npuir_sha}"
+            echo "package_version=${package_version}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "CATCCOS ${catccos_sha} embeds CATLASS ${catlass_sha} and SHMEM ${shmem_sha}"
+          echo "CATLASS ${catlass_sha} requires NPUIR ${npuir_sha}"
+          echo "Package version: ${package_version}"
+
+  tools:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Package hardware build tools
+    uses: ./.github/workflows/package-hardware-tools.yml
+
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Build joint wheel
+    needs: [resolve, tools]
+    runs-on: [self-hosted, Linux, ascend950]
+    timeout-minutes: 240
+    env:
+      SOURCE_DIR: ${{ github.workspace }}/.joint-work/catccos-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Download build tools prepared for this run
+        uses: actions/download-artifact@v4
+        with:
+          name: catlass-hardware-tools
+          path: hardware-tools
+
+      - name: Detect worker architecture
+        id: arch
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_arch=$(uname -m)
+          [[ "${target_arch}" == x86_64 || "${target_arch}" == aarch64 ]] || {
+            echo "::error::Unsupported worker architecture: ${target_arch}"
+            exit 1
+          }
+          echo "target_arch=${target_arch}" >> "${GITHUB_OUTPUT}"
+
+      - name: Select the worker-local NPUIR archive
+        id: npuir
+        uses: ./hardware-tools/.github/actions/npuir-local-archive
+        with:
+          operation: lookup
+          archive_root: ${{ env.NPUIR_ARCHIVE_ROOT }}
+          source_sha: ${{ needs.resolve.outputs.npuir_sha }}
+          target_arch: ${{ steps.arch.outputs.target_arch }}
+          build_contract: ${{ env.NPUIR_BUILD_CONTRACT }}
+          baseline_date: ${{ env.NPUIR_BASELINE_DATE }}
+          build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
+          legacy_postfix: ${{ env.NPUIR_LEGACY_POSTFIX }}
+          legacy_build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
+
+      - name: Require a completed matching NPUIR archive
+        if: ${{ steps.npuir.outputs.cache_hit != 'true' }}
+        shell: bash
+        env:
+          NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
+          NPUIR_ARCHIVE_KEY: ${{ steps.npuir.outputs.archive_key }}
+          NPUIR_PATH: ${{ steps.npuir.outputs.path }}
+          NPUIR_BUILD_CONTRACT: ${{ env.NPUIR_BUILD_CONTRACT }}
+        run: |
+          echo "::error::NPUIR preparation completed, but ${NPUIR_SHA} (${NPUIR_BUILD_CONTRACT}) is not available on this worker at ${NPUIR_PATH}"
+          echo "Required archive key: ${NPUIR_ARCHIVE_KEY}"
+          echo "Check that the NPUIR and joint-wheel jobs use the same worker-local archive."
+          exit 1
+
+      - name: Check out CATCCOS and its pinned dependencies
+        id: source
+        shell: bash
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
+          CATCCOS_URL: ${{ env.ATOMGIT_CATCCOS_URL }}
+          CATLASS_URL: ${{ env.ATOMGIT_CATLASS_URL }}
+          SHMEM_URL: ${{ env.ATOMGIT_SHMEM_URL }}
+          CATCCOS_SHA: ${{ needs.resolve.outputs.catccos_sha }}
+          CATLASS_SHA: ${{ needs.resolve.outputs.catlass_sha }}
+          SHMEM_SHA: ${{ needs.resolve.outputs.shmem_sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ -e "${SOURCE_DIR}" ]]; then
+            echo "::error::Per-run source directory already exists: ${SOURCE_DIR}"
+            exit 1
+          fi
+          mkdir -p "${SOURCE_DIR%/*}"
+
+          askpass="${RUNNER_TEMP}/atomgit-askpass-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sh"
+          trap 'rm -f -- "${askpass}"' EXIT
+          # shellcheck disable=SC2016
+          printf '%s\n' \
+            '#!/usr/bin/env bash' \
+            'case "$1" in' \
+            '  *Username*) printf "%s\\n" "x-oauth-basic" ;;' \
+            '  *Password*) printf "%s\\n" "${ATOMGIT_TOKEN}" ;;' \
+            'esac' > "${askpass}"
+          chmod 700 "${askpass}"
+
+          git init --quiet "${SOURCE_DIR}"
+          git -C "${SOURCE_DIR}" remote add origin "${CATCCOS_URL}"
+          GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+            git -C "${SOURCE_DIR}" fetch --quiet --depth 1 origin "${CATCCOS_SHA}"
+          git -C "${SOURCE_DIR}" checkout --quiet --detach FETCH_HEAD
+          [[ "$(git -C "${SOURCE_DIR}" rev-parse HEAD)" == "${CATCCOS_SHA}" ]] || {
+            echo "::error::Checked-out CATCCOS differs from the resolved commit"
+            exit 1
+          }
+
+          fetch_pinned() {
+            local path=$1 url=$2 sha=$3
+            local dir="${SOURCE_DIR}/${path}"
+            # Git creates an empty directory for each gitlink on checkout;
+            # anything else there means a previous checkout was not cleaned.
+            if [[ -e "${dir}" && ( ! -d "${dir}" || -n "$(ls -A -- "${dir}")" ) ]]; then
+              echo "::error::Dependency directory already exists: ${dir}"
+              exit 1
+            fi
+            git init --quiet "${dir}"
+            git -C "${dir}" remote add origin "${url}"
+            GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
+              git -C "${dir}" fetch --quiet --depth 1 origin "${sha}"
+            git -C "${dir}" checkout --quiet --detach FETCH_HEAD
+            [[ "$(git -C "${dir}" rev-parse HEAD)" == "${sha}" ]] || {
+              echo "::error::Fetched ${path} differs from ${sha}"
+              exit 1
+            }
+          }
+          fetch_pinned 3rdparty/catlass "${CATLASS_URL}" "${CATLASS_SHA}"
+          fetch_pinned 3rdparty/shmem "${SHMEM_URL}" "${SHMEM_SHA}"
+
+          echo "worktree=${SOURCE_DIR}" >> "${GITHUB_OUTPUT}"
+          echo "CATCCOS ${CATCCOS_SHA} prepared at ${SOURCE_DIR}"
+
+      - name: Create the CANN build container
+        id: container
+        uses: ./hardware-tools/.github/actions/create-ascend-container
+        with:
+          name: joint-wheel-${{ github.run_id }}-${{ github.run_attempt }}
+          worktree: ${{ steps.source.outputs.worktree }}
+          image-repository: catlass-dsl-lab
+          image-tag: ubuntu24-py312-rdv-v2
+          base-image: docker.m.daocloud.io/library/ubuntu:24.04
+          cann-root: /opt/cann_weekly/latest/ascend-toolkit
+          npuir-root: ${{ steps.npuir.outputs.path }}
+          expected-npuir-sha: ${{ needs.resolve.outputs.npuir_sha }}
+
+      - name: Build the joint wheel
+        id: build
+        shell: bash
+        env:
+          WORKTREE: ${{ steps.container.outputs.worktree }}
+          CONTAINER: ${{ steps.container.outputs.container-name }}
+          NPUIR_PATH: ${{ steps.npuir.outputs.path }}
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.package_version }}
+        run: |
+          set -euo pipefail
+
+          dsl_root="${WORKTREE}/python/tla_dist_dsl"
+          build_env=(
+            "CATLASS_ROOT=${WORKTREE}/3rdparty/catlass"
+            "TLA_DIST_DSL_SHMEM_ROOT=${WORKTREE}/3rdparty/shmem"
+            "CATLASS_DSL_ASCENDNPU_IR_ROOT=${NPUIR_PATH}"
+            "CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=${NPUIR_PATH}/build/install"
+            "SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=${EXPECTED_VERSION}"
+          )
+          if [[ -f /.dockerenv ]]; then
+            for assignment in "${build_env[@]}"; do
+              export "${assignment}"
+            done
+            ( cd "${dsl_root}" && bash build.sh --release )
+          else
+            exec_args=()
+            for assignment in "${build_env[@]}"; do
+              exec_args+=(--env "${assignment}")
+            done
+            docker exec -i "${exec_args[@]}" "${CONTAINER}" \
+              bash -c 'cd "$0" && bash build.sh --release' "${dsl_root}"
+          fi
+
+      - name: Verify the wheel payload
+        id: wheel
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.package_version }}
+          TARGET_ARCH: ${{ steps.arch.outputs.target_arch }}
+          CATCCOS_SHA: ${{ needs.resolve.outputs.catccos_sha }}
+          CATLASS_SHA: ${{ needs.resolve.outputs.catlass_sha }}
+          SHMEM_SHA: ${{ needs.resolve.outputs.shmem_sha }}
+          NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          wheels=("${SOURCE_DIR}/python/tla_dist_dsl/dist/"*.whl)
+          if (( ${#wheels[@]} != 1 )); then
+            echo "::error::Expected exactly one joint wheel, found ${#wheels[@]}"
+            exit 1
+          fi
+          python3 hardware-tools/scripts/joint_wheel.py verify "${wheels[0]}" \
+            --version "${EXPECTED_VERSION}" --arch "${TARGET_ARCH}"
+
+          metadata="${SOURCE_DIR}/python/tla_dist_dsl/dist/joint-wheel-metadata-${TARGET_ARCH}.json"
+          printf '{"package_version":"%s","catccos_sha":"%s","catlass_sha":"%s","shmem_sha":"%s","npuir_sha":"%s","target_arch":"%s","wheel":"%s"}\n' \
+            "${EXPECTED_VERSION}" "${CATCCOS_SHA}" "${CATLASS_SHA}" "${SHMEM_SHA}" \
+            "${NPUIR_SHA}" "${TARGET_ARCH}" "$(basename "${wheels[0]}")" > "${metadata}"
+          echo "wheel=${wheels[0]}" >> "${GITHUB_OUTPUT}"
+          ls -lh -- "${wheels[0]}" "${metadata}"
+
+      - name: Smoke-test the installed wheel
+        shell: bash
+        env:
+          WORKTREE: ${{ steps.container.outputs.worktree }}
+          CONTAINER: ${{ steps.container.outputs.container-name }}
+          WHEEL: ${{ steps.wheel.outputs.wheel }}
+        run: |
+          set -euo pipefail
+
+          smoke='
+          import json
+          from pathlib import Path
+
+          import catccos
+          import catccos.tla_dist
+          import catccos.tla_dist._pipeline  # noqa: F401
+          import catlass
+          from catlass import execution
+          from catlass._mlir import ir  # noqa: F401
+
+          package = Path(catccos.tla_dist.__file__).resolve().parent
+          for relative in (
+              "bc/shmem.aiv.c310.bc",
+              "bc/shmem.mix_aiv.c310.bc",
+              "bin/TlaDistCompile",
+          ):
+              path = package / relative
+              assert path.is_file(), f"missing package resource: {path}"
+          if execution._find_hivmc_a5() is None:
+              raise SystemExit("hivmc-a5 is unavailable; install a matching CANN toolkit")
+          print(json.dumps({
+              "catlass": catlass.__version__,
+              "catccos": catccos.tla_dist.__version__,
+              "package": str(package),
+          }, sort_keys=True))
+          '
+          # WORKTREE is the source path inside the execution environment, so
+          # the wheel must be addressed through that mount, not host paths.
+          wheel_path="${WORKTREE}/python/tla_dist_dsl/dist/$(basename "${WHEEL}")"
+          test_file="${WORKTREE}/python/tla_dist_dsl/tests/test_kernel_compilation.py"
+          [[ -f "${wheel_path}" ]] || {
+            echo "::error::Wheel is not available in the execution environment: ${wheel_path}"
+            exit 1
+          }
+          run_python=(
+            python -m pip install --disable-pip-version-check --no-deps
+            --force-reinstall --no-index "${wheel_path}"
+          )
+          if [[ -f /.dockerenv ]]; then
+            "${run_python[@]}"
+            ( cd /tmp && python -c "${smoke}" )
+            ( cd /tmp && python -m pytest -q "${test_file}" )
+          else
+            docker exec -i "${CONTAINER}" \
+              python -m pip install --disable-pip-version-check --no-deps \
+                --force-reinstall --no-index "${wheel_path}"
+            docker exec -i "${CONTAINER}" bash -c 'cd /tmp && python -c "$0"' "${smoke}"
+            docker exec -i "${CONTAINER}" bash -c 'cd /tmp && python -m pytest -q "$0"' "${test_file}"
+          fi
+
+      - name: Upload the joint wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: joint-wheels-${{ steps.arch.outputs.target_arch }}
+          path: |
+            ${{ steps.wheel.outputs.wheel }}
+            ${{ env.SOURCE_DIR }}/python/tla_dist_dsl/dist/joint-wheel-metadata-${{ steps.arch.outputs.target_arch }}.json
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact_retention_days || 30 }}
+
+      - name: Clean up the build container and sources
+        if: ${{ always() }}
+        shell: bash
+        env:
+          CONTAINER_NAME: ${{ steps.container.outputs.container-name }}
+        run: |
+          set -euo pipefail
+
+          workspace=$(realpath -e "${GITHUB_WORKSPACE}")
+          expected="${workspace}/.joint-work/catccos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "${GITHUB_RUN_ID}" =~ ^[1-9][0-9]*$ && "${GITHUB_RUN_ATTEMPT}" =~ ^[1-9][0-9]*$ ]]
+          [[ ! -L "${SOURCE_DIR}" && "$(realpath -m "${SOURCE_DIR}")" == "${expected}" ]] || {
+            echo '::error::Refusing to clean an unexpected source directory'
+            exit 1
+          }
+          if [[ -n "${CONTAINER_NAME}" ]]; then
+            [[ "${CONTAINER_NAME}" == "joint-wheel-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
+          fi
+          if [[ -n "${CONTAINER_NAME}" ]] && docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
+            docker rm --force "${CONTAINER_NAME}"
+          fi
+          if [[ -d "${SOURCE_DIR}" ]]; then
+            if [[ "$(id -u)" == 0 ]]; then
+              rm -rf --one-file-system -- "${SOURCE_DIR}"
+            else
+              sudo -n rm -rf --one-file-system -- "${SOURCE_DIR}"
+            fi
+          fi
+
+  notify:
+    name: Build summary
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    if: ${{ github.ref == 'refs/heads/main' && always() }}
+    env:
+      RESOLVE_RESULT: ${{ needs.resolve.result }}
+      BUILD_RESULT: ${{ needs.build.result }}
+      CATCCOS_SHA: ${{ needs.resolve.outputs.catccos_sha }}
+      CATLASS_SHA: ${{ needs.resolve.outputs.catlass_sha }}
+      SHMEM_SHA: ${{ needs.resolve.outputs.shmem_sha }}
+      NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
+      PACKAGE_VERSION: ${{ needs.resolve.outputs.package_version }}
+
+    steps:
+      - name: Write build summary
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          {
+            echo "## Joint CATLASS + CATCCOS wheel"
+            echo
+            echo "- Resolve: ${RESOLVE_RESULT}"
+            echo "- Build: ${BUILD_RESULT}"
+            if [[ "${BUILD_RESULT}" == success ]]; then
+              echo "- Package version: ${PACKAGE_VERSION}"
+              echo "- CATCCOS commit: ${CATCCOS_SHA}"
+              echo "- CATLASS commit: ${CATLASS_SHA}"
+              echo "- ACLSHMEM commit: ${SHMEM_SHA}"
+              echo "- AscendNPU-IR commit: ${NPUIR_SHA}"
+              echo "- Artifact: joint-wheels-<architecture>"
+            else
+              echo
+              echo "> The build did not produce a complete joint wheel."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
