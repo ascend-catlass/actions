@@ -87,6 +87,12 @@ args=(
     --env "CATLASS_DSL_PREBUILT_ASCENDNPU_IR=$npuir"
     --env "CATLASS_DSL_EXPECTED_NPUIR_SHA=$expected_npuir_sha"
     --env BASH_ENV=/opt/catlass-ci-env.sh
+    # The host link to pypi.org times out, and the CATLASS build invokes pip
+    # from scripts as well as from `docker exec python ...`. Exporting the
+    # mirror on the container makes every pip use it, not just bash sessions.
+    --env "PIP_INDEX_URL=${PIP_INDEX_URL:-https://repo.huaweicloud.com/repository/pypi/simple}"
+    --env "PIP_TRUSTED_HOST=${PIP_TRUSTED_HOST:-repo.huaweicloud.com}"
+    --env "PIP_DISABLE_PIP_VERSION_CHECK=${PIP_DISABLE_PIP_VERSION_CHECK:-1}"
 )
 if [[ -n "${container_cpus}" ]]; then
     args+=(--cpus "${container_cpus}")
