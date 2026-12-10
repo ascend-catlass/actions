@@ -63,10 +63,18 @@ FORBIDDEN_MEMBERS = (
 
 
 def _platform_matches(platform_tag: str, arch: str) -> bool:
-    """Accept a raw Linux tag or the manylinux tag cibuildwheel repairs to."""
-    if platform_tag == f"linux_{arch}":
-        return True
-    return re.fullmatch(rf"manylinux[0-9_]*_{re.escape(arch)}", platform_tag) is not None
+    """Accept a raw Linux tag or the manylinux tags cibuildwheel repairs to.
+
+    auditwheel can emit a compressed tag set such as
+    ``manylinux_2_27_x86_64.manylinux_2_28_x86_64``; every component is an
+    alternative, so one match is enough.
+    """
+    for tag in platform_tag.split("."):
+        if tag == f"linux_{arch}":
+            return True
+        if re.fullmatch(rf"manylinux[0-9_]*_{re.escape(arch)}", tag):
+            return True
+    return False
 
 
 def _verify_sidecar(archive: zipfile.ZipFile) -> None:

@@ -121,6 +121,17 @@ class WheelPayloadTests(unittest.TestCase):
         )
         self.assertEqual(verify_wheel(wheel, "1.2.3", "x86_64")["platform"], "linux_x86_64")
 
+    def test_compressed_manylinux_tag_sets_are_accepted(self):
+        wheel = write_wheel(
+            self.directory,
+            "ascend_catlass-1.2.3-cp312-cp312-"
+            "manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+        )
+        self.assertEqual(
+            verify_wheel(wheel, "1.2.3", "x86_64")["platform"],
+            "manylinux_2_27_x86_64.manylinux_2_28_x86_64",
+        )
+
     def test_rejects_missing_package_native_or_jit_input(self):
         for missing in [
             "catccos/tla_dist/bin/TlaDistCompile",
