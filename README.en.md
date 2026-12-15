@@ -1,6 +1,6 @@
 # CATLASS Actions
 
-[中文](README.md) · [English guide](docs/en/index.md) · [Workflow instructions](docs/en/workflows.md)
+[中文](README.md) · [English guide](docs/en/index.md)
 
 This repository owns CATLASS community workflows, PR tests, builds and releases. General stages are consumed from [yuantao313/actions](https://github.com/yuantao313/actions); only project policies and hardware stages are maintained here.
 
@@ -8,18 +8,7 @@ This repository owns CATLASS community workflows, PR tests, builds and releases.
 
 AtomGit webhooks point at [gateway/](gateway/gateway.py), which handles authentication, allow-list checks and event dispatch before triggering the pipelines below and PR testing. Triggering users off the list are dropped here and consume no Actions minutes. See the [gateway guide](docs/en/gateway.md) for configuration, routing and deployment.
 
-## Four community workflows
-
-| Workflow | Trigger | Result |
-| --- | --- | --- |
-| [1. Issue analysis and classification](.github/workflows/reply-atomgit-issue.yml) | Hook and manual recovery | One AI execution classifies every author and produces source-grounded replies for non-role authors |
-| [2. CI-passed PR reminder](.github/workflows/reply-atomgit-ci-passed.yml) | Manual; verify the passed label before publication | One deduplicated review, SIG and Ascend 950 reminder for PRs by all authors |
-
-Brief analysis and manual fixes are independent: no prerequisite reply, no author-role restriction for fixes, and no cross-triggering.
-
-Choose a `Community 1–4` workflow in GitHub Actions, click **Run workflow**, and select `main`. Fix validation runs on a disposable Linux runner without an NPU. Supply the actual test command and dependency setup relevant to the Issue. Complex Issues and failed verification do not produce PRs.
-
-Actions recheck current state and deduplicate before publication. The publishing account needs a verified CATLASS fork and permission to comment.
+Detailed workflow instructions have moved to the team Feishu document library (internal documentation; access required); the repository retains Action interface references and READMEs.
 
 ## Testing, builds and releases
 

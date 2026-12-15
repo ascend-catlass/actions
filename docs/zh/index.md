@@ -30,7 +30,7 @@
 | Issue 分析与分类 | 所有作者的公开 Issue 新建/重开，或手动 | 一次 AI 分类；仅非角色作者收到源码分析回复 |
 | PR CI 通过回复 | 开启 PR 新增通过标签，或手动 | 向全部 PR 作者发送一次检视提醒 |
 
-另保留 PR 测试、每日构建、环境安装、版本发布和旧 NPUIR 问题定位入口。操作方法见[工作流说明](workflows.md)，详细构建配置见[运维说明](../en/operations.md)。
+另保留 PR 测试、每日构建、环境安装、版本发布和旧 NPUIR 问题定位入口。详细说明已迁至团队飞书文档库（内部文档，需要权限），构建配置见[运维说明](../en/operations.md)。
 
 ## 阅读调用示例
 
@@ -41,4 +41,4 @@
 
 ## 当前范围
 
-手册覆盖 11 个 CATLASS 专用 Action；通用组件由 [yuantao313/actions](https://github.com/yuantao313/actions) 维护。CANN weekly 安装、仓库镜像同步和 wheel 的整套构建分发目前由工作流与脚本实现，它们也在工作流说明中介绍，不被另算为 Action。自动化不自动批准代码检视或合并 PR。
+手册覆盖 11 个 CATLASS 专用 Action；通用组件由 [yuantao313/actions](https://github.com/yuantao313/actions) 维护。CANN weekly 安装、仓库镜像同步和 wheel 的整套构建分发目前由工作流与脚本实现，它们的详细说明已迁至团队飞书文档库，不被另算为 Action。自动化不自动批准代码检视或合并 PR。

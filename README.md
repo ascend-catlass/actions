@@ -1,25 +1,14 @@
 # CATLASS Actions
 
-[English](README.en.md) · [中文手册](docs/zh/index.md) · [工作流与使用方法](docs/zh/workflows.md)
+[English](README.en.md) · [中文手册](docs/zh/index.md)
 
 本仓库负责 CATLASS 的社区协作、PR 测试、每日构建和版本发布，并托管接收入站 webhook 的网关。通用组件引用 [yuantao313/actions](https://github.com/yuantao313/actions)，本仓只维护 CATLASS 业务步骤。
 
 ## 入站入口
 
-AtomGit 的 webhook 指向 [gateway/](gateway/gateway.py)，由它完成鉴权、名单校验和事件分派，再调度下面四条流水线与 PR 测试。不在名单内的触发者在这一层被拦下，不消耗 Actions 分钟数。配置、路由与部署见[网关说明](docs/zh/gateway.md)。
+AtomGit 的 webhook 指向 [gateway/](gateway/gateway.py)，由它完成鉴权、名单校验和事件分派，再调度社区流水线与 PR 测试。不在名单内的触发者在这一层被拦下，不消耗 Actions 分钟数。配置、路由与部署见[网关说明](docs/zh/gateway.md)。
 
-## 四条社区流水线
-
-| 流水线 | 触发方式 | 做什么 |
-| --- | --- | --- |
-| [1. Issue 分析与分类](.github/workflows/reply-atomgit-issue.yml) | hook 自动；也可手动补跑 | 一次 AI 完成类型分类与源码分析；所有作者分类，仅非角色作者回复 |
-| [2. PR CI 通过回复](.github/workflows/reply-atomgit-ci-passed.yml) | 手动；发布前检查 `ci-pipeline-passed` 标签 | 面向所有 PR 作者，查重后发送检视、SIG 和 Ascend 950 测试提醒 |
-
-简单分析与手动修复互相独立：修复无需先分析，也不限制作者角色，两条流程不会互相触发。
-
-在 GitHub **Actions** 页选择对应的 `Community 1–4` 工作流，点击 **Run workflow**，选择 `main`。修复命令应是与本 Issue 对应的实际测试，例如 `python3 -m pytest tests/path/to/test_case.py`；执行环境是 GitHub Linux runner，没有 NPU，所需依赖需由验证命令准备。复杂问题或验证失败时不会创建 PR。
-
-Action 在发布前复查 PR/Issue 状态并查重。自动修复发布账号需要已有 `cann/catlass` 的个人 fork 和评论权限。详见[使用方法与运行结果](docs/zh/workflows.md)。
+这些流水线的详细说明已迁至团队飞书文档库（内部文档，需要权限），仓库内只保留 Action 接口参考与 README。
 
 ## 测试、构建和发布
 
@@ -49,7 +38,7 @@ Action 在发布前复查 PR/Issue 状态并查重。自动修复发布账号需
 
 ## 配置与维护
 
-- 构建、发布与镜像所需配置见[工作流说明](docs/zh/workflows.md)和[运维说明](docs/en/operations.md)。
+- 构建、发布与镜像所需配置见[运维说明](docs/en/operations.md)。
 - 功能修改通过分支 PR 审查后合入，**不直接推主分支**。PR 检查只运行测试和文档构建，不发表社区评论。
 
 本地检查和预览文档：

@@ -2,7 +2,7 @@
 
 [中文](../zh/index.md) · [English](../en/index.md)
 
-The four community workflows provide combined Issue analysis and [classification](actions/atomgit-issue-label.md), CI-passed reminders, manual simple-Issue fixes and manual inline PR review. All model tasks use the shared CATLASS AI stage. See [workflow instructions](workflows.md) for triggers, inputs and publication rules.
+The four community workflows provide combined Issue analysis and [classification](actions/atomgit-issue-label.md), CI-passed reminders, manual simple-Issue fixes and manual inline PR review. All model tasks use the shared CATLASS AI stage. Detailed workflow instructions have moved to the team Feishu document library (internal documentation; access required); the repository retains Action interface references and READMEs.
 
 PR tests, daily builds, releases, environment maintenance and historical NPUIR diagnosis remain separate. See [build operations](operations.md) for runner setup.
 
