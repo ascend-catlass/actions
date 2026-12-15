@@ -46,6 +46,8 @@ class PackTests(unittest.TestCase):
         with WheelFile(self.wheel, 'w') as archive:
             for name, content in PAYLOAD.items():
                 if name.startswith('catlass/'):
+                    if name == 'catlass/_version.py':
+                        content = "__version__ = version = '2.3.1b1'\n"
                     archive.writestr(name, content.replace('1.2.3', '2.3.1b1'))
             archive.writestr(self.dist_info+'/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp312-cp312-linux_x86_64\n')
             archive.writestr(self.dist_info+'/METADATA', 'Metadata-Version: 2.1\nName: ascend-catlass\nVersion: 2.3.1b1\nRequires-Dist: numpy>=1.24\n\nLong description\n')

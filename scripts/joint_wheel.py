@@ -12,6 +12,7 @@ describes the RDMA backend the compiler was configured with.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
@@ -198,10 +199,22 @@ def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: st
             _verify_sidecar(archive)
 
         version_source = archive.read("catlass/_version.py").decode("utf-8")
-        if expected_version and f'"{expected_version}"' not in version_source:
-            raise ValueError(
-                f"catlass/_version.py does not report {expected_version}: {version_source.strip()}"
-            )
+        if expected_version:
+            try:
+                assignments = ast.parse(version_source).body
+                reported = [
+                    ast.literal_eval(node.value)
+                    for node in assignments
+                    if isinstance(node, ast.Assign)
+                    and any(isinstance(target, ast.Name) and target.id == "__version__"
+                            for target in node.targets)
+                ]
+            except (SyntaxError, ValueError) as error:
+                raise ValueError("catlass/_version.py has no valid literal version") from error
+            if reported != [expected_version]:
+                raise ValueError(
+                    f"catlass/_version.py reports {reported!r}; expected {expected_version}"
+                )
 
     return {
         "distribution": distribution,
