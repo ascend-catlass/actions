@@ -2,9 +2,7 @@
 set -euo pipefail
 export PATH=/opt/python/cp312-cp312/bin:$PATH
 # Match the existing DSL workflow's toolchain and Huawei package mirrors.
-export CIBW_BEFORE_ALL='bash /joint-tools/joint_cibw_toolchain.sh'
-tools_dir="$PWD/scripts"
-bash "$tools_dir/joint_cibw_toolchain.sh"
+bash -c "$CIBW_BEFORE_ALL"
 # Static Docker CLI, installed only in this disposable launcher container.
 curl --fail --location --retry 3 --connect-timeout 20 \
   "https://mirrors.huaweicloud.com/docker-ce/linux/static/stable/${TARGET_ARCH}/docker-28.5.1.tgz" \
@@ -14,7 +12,7 @@ python -m pip install 'cibuildwheel==4.2.1' 'wheel==0.45.1' packaging auditwheel
 export CIBW_BUILD='cp310-* cp311-* cp312-* cp313-*'
 export CIBW_ARCHS_LINUX="$TARGET_ARCH"
 export CIBW_SKIP='*-musllinux_*'
-export CIBW_CONTAINER_ENGINE="docker; create_args: -v $NPUIR_HOST_PATH:/opt/AscendNPU-IR:ro -v $tools_dir:/joint-tools:ro --label joint-cibw-run=${WORK_ROOT##*/}"
+export CIBW_CONTAINER_ENGINE="docker; create_args: -v $NPUIR_HOST_PATH:/opt/AscendNPU-IR:ro --label joint-cibw-run=${WORK_ROOT##*/}"
 export CIBW_ENVIRONMENT="CMAKE_BUILD_TYPE=Release ASCEND_HOME_PATH=\"\" CATLASS_DSL_PREBUILT_ASCENDNPU_IR=/opt/AscendNPU-IR CATLASS_DSL_ASCENDNPU_IR_ROOT=/opt/AscendNPU-IR CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=/opt/AscendNPU-IR/build/install CC=/usr/bin/clang CXX=/usr/bin/clang++ LDFLAGS=-fuse-ld=lld CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=$PACKAGE_VERSION PIP_INDEX_URL=$PIP_INDEX_URL PIP_TRUSTED_HOST=$PIP_TRUSTED_HOST"
 catlass="$WORK_ROOT/catccos/3rdparty/catlass"
 # cibuildwheel copies its working directory to {project}. Use the full CATLASS

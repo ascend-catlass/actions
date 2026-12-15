@@ -32,5 +32,6 @@ docker run --rm --name "joint-cibw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   -e WORK_ROOT -e TARGET_ARCH -e CATLASS_SHA -e CATCCOS_SHA -e SHMEM_SHA -e NPUIR_SHA \
   -e PACKAGE_VERSION -e PIP_INDEX_URL -e PIP_TRUSTED_HOST \
   -e CIBW_MANYLINUX_X86_64_IMAGE -e CIBW_MANYLINUX_AARCH64_IMAGE \
+  -e CIBW_BEFORE_ALL \
   -e "NPUIR_HOST_PATH=$NPUIR_PATH" -e "TMPDIR=$WORK_ROOT/tmp" \
   "$image" bash scripts/joint_cibw_container.sh

@@ -103,6 +103,17 @@ jobs:
       WORK_ROOT: ${{ github.workspace }}/.joint-cibw-${{ github.run_id }}-${{ github.run_attempt }}
       CIBW_MANYLINUX_X86_64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c
       CIBW_MANYLINUX_AARCH64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f
+      # Commands run inside both the launcher and cibuildwheel's build image;
+      # before_all must not depend on a script being copied into /project.
+      CIBW_BEFORE_ALL: |
+        set -eu
+        printf '[global]\nindex-url = https://repo.huaweicloud.com/repository/pypi/simple\ntrusted-host = repo.huaweicloud.com\n' > /etc/pip.conf
+        sed -i -e 's|^mirrorlist=|#mirrorlist=|g' -e 's|^# *baseurl=https://repo.almalinux.org/almalinux|baseurl=https://repo.huaweicloud.com/almalinux|g' /etc/yum.repos.d/*.repo
+        dnf clean all
+        dnf install -y --nobest 'clang-19.1.7-2.module_el8.10.0+3990+33d0d926' 'lld-19.1.7-2.module_el8.10.0+3990+33d0d926'
+        /usr/bin/clang --version | grep -F 'clang version 19.1.7'
+        /usr/bin/ld.lld --version | grep -F 'LLD 19.1.7'
+        test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
     steps:
       # Same transport selection as build-dsl-wheel.yml on the lab runners.
       - name: Accelerate GitHub checkout on the self-hosted link
