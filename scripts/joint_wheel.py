@@ -127,7 +127,7 @@ def resolve_version(requested: str, tags, build_day: str) -> str:
     return requested
 
 
-def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: str = "") -> dict:
+def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: str = "", source_bitcode: bool = False) -> dict:
     """Validate the wheel name and that both packages are complete."""
     path = Path(path)
     name = path.name
@@ -151,10 +151,20 @@ def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: st
     with zipfile.ZipFile(path) as archive:
         members = archive.namelist()
         names = set(members)
-        missing = [member for member in REQUIRED_MEMBERS if member not in names]
+        required = REQUIRED_MEMBERS
+        if source_bitcode:
+            required = tuple(member for member in required if not member.startswith(BC_INPUT_ROOT) and member != SIDECAR_MEMBER)
+            required += tuple(f"catccos/tla_dist/bc_src/Vector/{module}.cpp" for module in STUB_MODULES)
+            required += ("catccos/tla_dist/bc_src/RemoteCopyTypes.inc", "catccos/tla_dist/bc_src/include/catccos/catccos.hpp")
+            required += ("catccos/CATCCOS_BUILD_INFO.json",)
+            for prefix in ("catccos/tla_dist/bc_src/Vector/", "catccos/tla_dist/bc_src/include/"):
+                if not any(name.startswith(prefix) and not name.endswith("/") for name in members):
+                    raise ValueError(f"Wheel is missing required source tree: {prefix}")
+        missing = [member for member in required if member not in names]
         if missing:
             raise ValueError("Wheel is missing required members: " + ", ".join(missing))
-        for prefix in REQUIRED_TREES:
+        trees = tuple(prefix for prefix in REQUIRED_TREES if not source_bitcode or not prefix.startswith(BC_INPUT_ROOT))
+        for prefix in trees:
             if not any(
                 member.startswith(prefix) and not member.endswith("/") for member in members
             ):
@@ -184,7 +194,8 @@ def verify_wheel(path: str | Path, expected_version: str = "", expected_arch: st
         if cache_files:
             raise ValueError("Wheel contains Python cache files: " + ", ".join(cache_files[:5]))
 
-        _verify_sidecar(archive)
+        if not source_bitcode:
+            _verify_sidecar(archive)
 
         version_source = archive.read("catlass/_version.py").decode("utf-8")
         if expected_version and f'"{expected_version}"' not in version_source:
@@ -217,13 +228,14 @@ def main() -> int:
     verify.add_argument("wheel")
     verify.add_argument("--version", default="")
     verify.add_argument("--arch", default="")
+    verify.add_argument("--source-bitcode", action="store_true", help="Require bc_src runtime inputs and provenance instead of the legacy bc_inputs layout")
 
     args = parser.parse_args()
     try:
         if args.command == "version":
             print(resolve_version(args.requested, _read_tags(args.tags_file), args.build_day))
         else:
-            print(json.dumps(verify_wheel(args.wheel, args.version, args.arch), sort_keys=True))
+            print(json.dumps(verify_wheel(args.wheel, args.version, args.arch, args.source_bitcode), sort_keys=True))
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     return 0

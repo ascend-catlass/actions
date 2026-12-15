@@ -1,0 +1,173 @@
+name: Build joint ascend-catlass wheel (cibuildwheel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      catlass_ref:
+        description: CATLASS tag, branch or commit (must match a release tag)
+        type: string
+        required: true
+        default: v2.3.1.b1
+      catccos_ref:
+        description: CATCCOS tag, branch or commit
+        type: string
+        required: true
+        default: master
+      package_version:
+        description: PEP 440 version or equivalent v-tag spelling
+        type: string
+        required: true
+        default: 2.3.1b1
+      target_arch:
+        description: Native runner architecture
+        type: choice
+        options: [both, x86_64, aarch64]
+        default: both
+      artifact_retention_days:
+        description: Days to retain wheels and provenance
+        type: number
+        default: 30
+  # Temporary validation trigger; removed after the first successful native run.
+  pull_request:
+    paths:
+      - .github/workflows/build-joint-wheel-cibw.yml
+      - scripts/joint_cibw_*.sh
+      - scripts/joint_cibw_resolve.py
+      - scripts/joint_wheel_pack.py
+
+permissions:
+  contents: read
+
+env:
+  PIP_INDEX_URL: https://repo.huaweicloud.com/repository/pypi/simple
+  PIP_TRUSTED_HOST: repo.huaweicloud.com
+  NPUIR_BUILD_FINGERPRINT: clang-19.1.7+lld-19.1.7
+  NPUIR_BUILD_CONTRACT: clang19-lld19-release-rtti-assert-triton-zstd-off-v1
+
+concurrency:
+  group: joint-cibw-${{ github.ref }}-${{ inputs.target_arch || 'both' }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    outputs:
+      catlass_sha: ${{ steps.resolve.outputs.catlass_sha }}
+      catccos_sha: ${{ steps.resolve.outputs.catccos_sha }}
+      shmem_sha: ${{ steps.resolve.outputs.shmem_sha }}
+      npuir_sha: ${{ steps.resolve.outputs.npuir_sha }}
+      package_version: ${{ steps.resolve.outputs.package_version }}
+      build_matrix: ${{ steps.resolve.outputs.build_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install wheel packaging
+      - name: Resolve release tag and exact dependency chain
+        id: resolve
+        shell: bash
+        env:
+          CATLASS_REF: ${{ inputs.catlass_ref || 'v2.3.1.b1' }}
+          CATCCOS_REF: ${{ inputs.catccos_ref || 'master' }}
+          REQUESTED_VERSION: ${{ inputs.package_version || '2.3.1b1' }}
+          TARGET_ARCH: ${{ inputs.target_arch || 'both' }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          askpass="${RUNNER_TEMP}/joint-askpass-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'rm -f -- "$askpass"' EXIT
+          printf '%s\n' '#!/usr/bin/env bash' 'case "$1" in *Username*) echo x-oauth-basic;; *Password*) echo "$ATOMGIT_TOKEN";; esac' > "$askpass"
+          chmod 700 "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 python scripts/joint_cibw_resolve.py
+
+  build:
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: resolve
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.resolve.outputs.build_matrix) }}
+    runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, '${{ matrix.runner_arch }}']
+    timeout-minutes: 900
+    env:
+      TARGET_ARCH: ${{ matrix.target_arch }}
+      CATLASS_SHA: ${{ needs.resolve.outputs.catlass_sha }}
+      CATCCOS_SHA: ${{ needs.resolve.outputs.catccos_sha }}
+      SHMEM_SHA: ${{ needs.resolve.outputs.shmem_sha }}
+      NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
+      PACKAGE_VERSION: ${{ needs.resolve.outputs.package_version }}
+      WORK_ROOT: ${{ github.workspace }}/.joint-cibw-${{ github.run_id }}-${{ github.run_attempt }}
+      CIBW_MANYLINUX_X86_64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c
+      CIBW_MANYLINUX_AARCH64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find matching dated NPUIR archive
+        id: archive_date
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == "$TARGET_ARCH" ]]
+          for manifest in /opt/AscendNPU-IR/[0-9]*/AscendNPU-IR/.npuir-pipeline; do
+            [[ -f "$manifest" ]] || continue
+            grep -Fxq "SOURCE_SHA=$NPUIR_SHA" "$manifest" || continue
+            grep -Fxq "TARGET_ARCH=$TARGET_ARCH" "$manifest" || continue
+            grep -Fxq "BUILD_FINGERPRINT=$NPUIR_BUILD_FINGERPRINT" "$manifest" || continue
+            grep -Fxq "BUILD_CONTRACT=$NPUIR_BUILD_CONTRACT" "$manifest" || continue
+            date_dir=${manifest%/AscendNPU-IR/.npuir-pipeline}
+            echo "baseline_date=${date_dir##*/}" >> "$GITHUB_OUTPUT"
+            exit 0
+          done
+          echo "::error::No completed NPUIR archive for $NPUIR_SHA / $TARGET_ARCH / $NPUIR_BUILD_FINGERPRINT. Prepare the matching archive with build-ascendnpu-ir-20261013 first."
+          exit 1
+      - name: Validate worker-local NPUIR
+        id: npuir
+        uses: ./.github/actions/npuir-local-archive
+        with:
+          operation: lookup
+          source_sha: ${{ env.NPUIR_SHA }}
+          target_arch: ${{ matrix.target_arch }}
+          build_contract: ${{ env.NPUIR_BUILD_CONTRACT }}
+          build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
+          baseline_date: ${{ steps.archive_date.outputs.baseline_date }}
+      - name: Require archive hit
+        if: ${{ steps.npuir.outputs.cache_hit != 'true' }}
+        run: |
+          echo '::error::Required NPUIR archive is unavailable; this entry never rebuilds NPUIR.'
+          exit 1
+      - name: Fetch exact source trees
+        shell: bash
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
+        run: bash scripts/joint_cibw_checkout.sh
+      - name: Build four CATLASS wheels and inject native CATCCOS
+        shell: bash
+        env:
+          NPUIR_PATH: ${{ steps.npuir.outputs.path }}
+        run: bash scripts/joint_cibw_build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: joint-cibw-wheels-${{ matrix.target_arch }}
+          path: |
+            ${{ env.WORK_ROOT }}/dist/*.whl
+            ${{ env.WORK_ROOT }}/dist/*.metadata.json
+          if-no-files-found: error
+          retention-days: ${{ inputs.artifact_retention_days || 30 }}
+      - name: Clean per-run sources and temporary files
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="${GITHUB_WORKSPACE}/.joint-cibw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "$WORK_ROOT" == "$expected" && "$WORK_ROOT" != / ]] || exit 1
+          docker rm -f "joint-cibw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 2>/dev/null || true
+          # Container-created objects are owned by root; delete within a disposable container.
+          if [[ -d "$WORK_ROOT" ]]; then
+            docker run --rm -v "$WORK_ROOT:/cleanup" alpine:3.22 sh -c 'find /cleanup -mindepth 1 -delete'
+            rmdir "$WORK_ROOT"
+          fi
