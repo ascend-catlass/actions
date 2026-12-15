@@ -1,4 +1,4 @@
-name: Build joint ascend-catlass wheel (cibuildwheel)
+﻿name: Build joint ascend-catlass wheel (cibuildwheel)
 
 on:
   workflow_dispatch:
@@ -27,13 +27,6 @@ on:
         description: Days to retain wheels and provenance
         type: number
         default: 30
-  # Temporary validation trigger; removed after the first successful native run.
-  pull_request:
-    paths:
-      - .github/workflows/build-joint-wheel-cibw.yml
-      - scripts/joint_cibw_*.sh
-      - scripts/joint_cibw_resolve.py
-      - scripts/joint_wheel_pack.py
 
 permissions:
   contents: read
@@ -50,7 +43,7 @@ concurrency:
 
 jobs:
   resolve:
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     outputs:
       catlass_sha: ${{ steps.resolve.outputs.catlass_sha }}
@@ -85,7 +78,7 @@ jobs:
           GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 python scripts/joint_cibw_resolve.py
 
   build:
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     needs: resolve
     strategy:
       # x86_64 and aarch64 are separate self-hosted machines, so the two matrix
