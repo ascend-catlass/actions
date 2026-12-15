@@ -8,6 +8,14 @@ on:
         description: Pull request number in cann/catlass on AtomGit
         required: true
         type: string
+      event_sha:
+        description: Target head commit from the code update (preferred over timestamp)
+        required: false
+        type: string
+      event_updated_at:
+        description: Trigger PR updated_at; required when event_sha is unavailable
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -26,4 +34,6 @@ jobs:
       - uses: ascend-catlass/actions/.github/actions/atomgit-rdv-reset@main
         with:
           pr-number: ${{ inputs.pr_number }}
+          event-sha: ${{ inputs.event_sha }}
+          event-updated-at: ${{ inputs.event_updated_at }}
           token: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}

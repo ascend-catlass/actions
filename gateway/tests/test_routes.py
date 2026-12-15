@@ -1681,7 +1681,9 @@ def rdv_payload(**over):
         "object_attributes": {"iid": 100, "state": "opened", "action": "update",
                               "author": {"username": "yuantao_"}},
         "labels": [{"title": "RDV-SUCC"}, {"title": "cann-cla/yes"}],
-        "changes": {"updated_at": {"current": "2026-10-28T10:00:00+08:00"}},
+        "changes": {"updated_at": {"current": "2026-10-28T10:00:00+08:00"},
+                    "oldrev": {"previous": "a" * 40, "current": "b" * 40},
+                    "newrev": {"current": "b" * 40}},
     }
     p.update(over)
     return p
@@ -1701,6 +1703,98 @@ def test_rdv_reset_ignores_label_only_change():
         },
     })
     assert call(p)[1].get("ignored") is True
+
+
+def test_rdv_reset_requires_code_change_evidence():
+    for keys in ((), ("updated_at",), ("enterprise_labels",),
+                 ("updated_at", "enterprise_labels"), ("title",), ("files",), ("labels", "updated_at")):
+        p = rdv_payload(changes={key: {"current": "value"} for key in keys})
+        assert call(p)[1].get("ignored") is True, keys
+    for key in ("latest_merge_request_diff_id", "newrev", "last_commit", "sha"):
+        p = rdv_payload()
+        p["changes"] = {"updated_at": p["changes"]["updated_at"],
+                        key: {"current": "b" * 40}}
+        assert call(p)[1].get("action") == "rdv_reset", key
+        assert sent[-1][1]["event_updated_at"] == "2026-10-28T10:00:00+08:00"
+
+
+def test_rdv_reset_current_atomgit_payload():
+    # AtomGit now reports metadata/label updates with only updated_at in changes,
+    # while top-level labels already include the newly applied RDV result.
+    p = rdv_payload(changes={"updated_at": {"current": "2026-10-28T10:00:00+08:00"}})
+    p["object_attributes"]["last_commit"] = {"id": "b" * 40}
+    p["object_attributes"]["update_reason"] = "label"
+    assert call(p)[1].get("ignored") is True
+    p["changes"]["latest_merge_request_diff_id"] = {"current": 2345}
+    assert call(p)[1].get("action") == "rdv_reset"
+    assert sent[-1][1]["event_sha"] == "b" * 40
+
+
+def test_rdv_reset_compares_oldrev_with_target():
+    p = rdv_payload(changes={"updated_at": {"current": "2026-10-28T10:00:00+08:00"}})
+    p["object_attributes"]["oldrev"] = "a" * 40
+    p["object_attributes"]["last_commit"] = {"id": "b" * 40}
+    assert call(p)[1].get("action") == "rdv_reset"
+    assert sent[-1][1]["event_sha"] == "b" * 40
+    p["object_attributes"]["oldrev"] = "b" * 40
+    assert call(p)[1].get("ignored") is True
+    del p["object_attributes"]["last_commit"]
+    assert call(p)[1].get("ignored") is True
+
+
+def test_rdv_reset_unchanged_diff_or_commit_is_not_code_update():
+    for key in ("latest_merge_request_diff_id", "last_commit", "sha", "newrev"):
+        for value in ("b" * 40, "", None):
+            p = rdv_payload(changes={key: {"previous": value, "current": value}})
+            assert call(p)[1].get("ignored") is True, (key, value)
+    p = rdv_payload(changes={"last_commit": {
+        "previous": {"id": "b" * 40, "title": "old metadata"},
+        "current": {"id": "b" * 40, "title": "new metadata"},
+    }})
+    assert call(p)[1].get("ignored") is True
+
+
+def test_rdv_reset_real_label_fixture_is_ignored():
+    p = pr_payload()
+    p["changes"]["enterprise_labels"]["current"] = [{"title": "RDV-SUCC"}]
+    assert call(p)[1].get("ignored") is True
+    # Some event shapes also expose current labels at the top level.
+    p["labels"] = [{"title": "RDV-SUCC"}]
+    assert call(p)[1].get("ignored") is True
+
+
+def test_rdv_reset_actors():
+    from unittest.mock import patch
+    for allowed, actor, expected in (("", "anyone", True),
+                                     (" Alice, BOB ", "alice", True),
+                                     (" Alice, BOB ", "bOb", True),
+                                     ("Alice", "mallory", False)):
+        with patch.dict(gateway.__dict__, RDV_RESET_ACTORS=allowed):
+            p = rdv_payload(user={"username": actor})
+            assert (call(p)[1].get("action") == "rdv_reset") is expected
+
+
+def test_rdv_reset_timestamp_fallback():
+    p = rdv_payload()
+    del p["changes"]["updated_at"]
+    p["object_attributes"]["updated_at"] = "2026-10-28T02:00:00Z"
+    assert call(p)[1].get("action") == "rdv_reset"
+    assert sent[-1][1]["event_updated_at"] == "2026-10-28T02:00:00Z"
+
+
+def test_rdv_reset_forwards_target_commit():
+    for key, value in (("newrev", "b" * 40), ("sha", "b" * 40),
+                       ("last_commit", {"id": "b" * 40})):
+        p = rdv_payload(changes={key: {"current": value}})
+        assert call(p)[1].get("action") == "rdv_reset"
+        assert sent[-1][1]["event_sha"] == "b" * 40
+    p = rdv_payload(changes={"oldrev": {"current": "a" * 40}})
+    p["object_attributes"]["last_commit"] = {"id": "b" * 40}
+    assert call(p)[1].get("action") == "rdv_reset"
+    assert sent[-1][1]["event_sha"] == "b" * 40
+    p = rdv_payload(changes={"updated_at": {"current": "now"}})
+    p["object_attributes"]["last_commit"] = {"id": "b" * 40}
+    assert call(p)[1].get("ignored") is True  # snapshot alone is not a code update
 
 
 def test_rdv_reset_ignores_without_rdv_label():

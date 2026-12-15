@@ -4,12 +4,20 @@ inputs:
   pr-number:
     description: Pull request number in cann/catlass
     required: true
+  event-sha:
+    description: Target head commit from the triggering code update
+    required: false
+    default: ""
+  event-updated-at:
+    description: Trigger PR updated_at; required when event-sha is unavailable
+    required: false
+    default: ""
   token:
     description: AtomGit token with PR label write permission
     required: true
 outputs:
   result:
-    description: removed:<labels>, no_rdv_label or pr_not_open
+    description: removed:<labels>, no_rdv_label, pr_not_open or stale_event
     value: ${{ steps.reset.outputs.result }}
 runs:
   using: composite
@@ -28,6 +36,8 @@ runs:
       shell: bash
       env:
         PR_NUMBER: ${{ inputs.pr-number }}
+        EVENT_SHA: ${{ inputs.event-sha }}
+        EVENT_UPDATED_AT: ${{ inputs.event-updated-at }}
         ATOMGIT_TOKEN: ${{ inputs.token }}
         PYTHONPATH: ${{ github.workspace }}
       run: python "${GITHUB_ACTION_PATH}/../../../scripts/atomgit_rdv_reset.py"

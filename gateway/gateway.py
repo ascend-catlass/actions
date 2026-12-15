@@ -596,26 +596,69 @@ def _actor_not_in(excluded: str) -> Predicate:
     return check
 
 
+def _commit_id(value: Any) -> str:
+    if isinstance(value, dict):
+        value = value.get("id") or value.get("sha")
+    return value if isinstance(value, str) else ""
+
+
 def _is_update_only(p: dict[str, Any], c: Ctx) -> bool:
-    """是 PR 的普通更新（不是 open/merge/close，也不是只改标签）。"""
+    """Require a new diff or changed commit identity, never metadata alone."""
     oa = p.get("object_attributes") or {}
     if oa.get("action") != "update":
         return False
-    # 只改了标签的事件不触发：那种是自己删标签产生的回环
     changes = p.get("changes") or {}
-    keys = set(changes)
-    if keys and keys <= {"enterprise_labels", "labels"}:
-        return False
-    return True
+    # Label-only events must not loop back, including the newer AtomGit shape
+    # changes={updated_at: {current: ...}} with populated top-level labels.
+    # update_reason is optional context, not stable evidence of a code update.
+    for key in ("latest_merge_request_diff_id", "newrev", "last_commit", "sha"):
+        change = changes.get(key)
+        if isinstance(change, dict):
+            current = change.get("current")
+            previous = change.get("previous")
+            if key == "last_commit":
+                current, previous = _commit_id(current), _commit_id(previous)
+            if current and ("previous" not in change or current != previous):
+                return True
+    # oldrev is the PREVIOUS commit, so compare it with the target commit.
+    # A last_commit snapshot on its own also occurs on metadata/label events.
+    commit = _commit_id(oa.get("last_commit") or p.get("last_commit"))
+    target = (oa.get("newrev") or p.get("newrev") or commit or oa.get("git_commit_no"))
+    old = oa.get("oldrev") or p.get("oldrev")
+    if not old:
+        change = changes.get("oldrev") or {}
+        old = change.get("current") if isinstance(change, dict) else change
+    return bool(old and target and old != target)
 
 
-def _actor_in(allowed: str) -> Predicate:
+def _rdv_reset_actor_allowed(p: dict[str, Any], c: Ctx) -> bool:
+    """An empty reset actor list allows all authenticated webhook actors."""
+    return _actor_in(RDV_RESET_ACTORS, allow_empty=True)(p, c)
+
+
+def _rdv_event_sha(p: dict[str, Any]) -> str:
+    """Forward commit identity; the reset script validates it against the live PR."""
+    changes = p.get("changes") or {}
+    oa = p.get("object_attributes") or {}
+    for key in ("newrev", "last_commit", "sha"):
+        value = changes.get(key) or {}
+        if isinstance(value, dict):
+            value = value.get("current")
+        value = _commit_id(value)
+        if value:
+            return value
+    commit = _commit_id(oa.get("last_commit") or p.get("last_commit"))
+    return (oa.get("newrev") or p.get("newrev") or commit
+            or oa.get("git_commit_no") or oa.get("sha") or "")
+
+
+def _actor_in(allowed: str, *, allow_empty: bool = False) -> Predicate:
     """触发者必须在允许列表里（逗号分隔）。"""
     names = {a.strip().casefold() for a in (allowed or "").split(",") if a.strip()}
 
     def check(p: dict[str, Any], c: Ctx) -> bool:
         who = ((p.get("user") or {}).get("username") or "").casefold()
-        return bool(names) and who in names
+        return (allow_empty and not names) or who in names
     return check
 
 
@@ -689,9 +732,15 @@ ROUTES: list[dict[str, Any]] = [
             _project_managed,
             _pr_open,
             _is_update_only,
+            _rdv_reset_actor_allowed,
             _has_any_label(RDV_LABELS),
         ],
-        "inputs": lambda p: {"pr_number": str((p.get("object_attributes") or {}).get("iid"))},
+        "inputs": lambda p: {
+            "pr_number": str((p.get("object_attributes") or {}).get("iid")),
+            "event_sha": _rdv_event_sha(p),
+            "event_updated_at": ((p.get("changes") or {}).get("updated_at") or {}).get("current")
+            or (p.get("object_attributes") or {}).get("updated_at") or "",
+        },
     },
     {
         "action": "issue_analysis",
