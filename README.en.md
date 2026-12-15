@@ -4,6 +4,8 @@
 
 This repository owns CATLASS community workflows, PR tests, builds and releases. General stages are consumed from [yuantao313/actions](https://github.com/yuantao313/actions); only project policies and hardware stages are maintained here.
 
+Detailed workflow guides (internal documentation; Feishu access required): https://ecnvne0wiuaw.feishu.cn/wiki/WJ7twDBwEiQ7M2kqH7Zcrl7Xncd. Covers the shared wheel build, PR wheel builds, nightly and stable releases, joint wheels, NPUIR archives, PR testing, test stages and logs, community workflows, and environment maintenance and synchronization.
+
 ## Inbound entry
 
 AtomGit webhooks point at [gateway/](gateway/gateway.py), which handles authentication, allow-list checks and event dispatch before triggering the pipelines below and PR testing. Triggering users off the list are dropped here and consume no Actions minutes. See the [gateway guide](docs/en/gateway.md) for configuration, routing and deployment.

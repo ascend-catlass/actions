@@ -4,6 +4,8 @@
 
 本仓库负责 CATLASS 的社区协作、PR 测试、每日构建和版本发布，并托管接收入站 webhook 的网关。通用组件引用 [yuantao313/actions](https://github.com/yuantao313/actions)，本仓只维护 CATLASS 业务步骤。
 
+流水线详解（内部文档，需飞书权限）：https://ecnvne0wiuaw.feishu.cn/wiki/WJ7twDBwEiQ7M2kqH7Zcrl7Xncd。包含编译主干、PR 编包、nightly 与发布、联合 wheel、NPUIR 归档、PR 测试主链、测试阶段与日志、社区流水线、环境与同步等篇目。
+
 ## 入站入口
 
 AtomGit 的 webhook 指向 [gateway/](gateway/gateway.py)，由它完成鉴权、名单校验和事件分派，再调度社区流水线与 PR 测试。不在名单内的触发者在这一层被拦下，不消耗 Actions 分钟数。配置、路由与部署见[网关说明](docs/zh/gateway.md)。
