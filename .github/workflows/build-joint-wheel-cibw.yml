@@ -66,7 +66,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install wheel packaging
+      - run: python -m pip install 'wheel==0.45.1' packaging
       - name: Resolve release tag and exact dependency chain
         id: resolve
         shell: bash
