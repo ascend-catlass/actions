@@ -14,7 +14,7 @@ needing a test.
 
 ## When to use it
 
-Dispatched when a PR update has evidence of a changed code commit and carries an RDV label. Changes to only `updated_at` or labels never trigger it, even when top-level `labels` is populated.
+Dispatched when a PR update has a new diff (`changes.latest_merge_request_diff_id`) or evidence of a changed code commit and carries an RDV label. Changes to only `updated_at` or labels never trigger it, even when top-level `labels` is populated.
 
 ## Process
 

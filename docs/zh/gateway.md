@@ -31,9 +31,9 @@ AtomGit 项目需要自动触发本仓 workflow 时。网关常驻运行，不�
 
 ## RDV 标签重置
 
-PR 必须开启、带 RDV 标签，且 `changes` 含 `oldrev`、`newrev`、`last_commit` 或 `sha` 等 commit 变更字段（也接受事件的 `oldrev` / `newrev`）才派发 `reset-atomgit-rdv-labels.yml`。仅更新时间、标题、文件列表或标签变化都不算代码更新，即使标签事件同时携带 `updated_at` 和非空顶层 `labels`。普通 PR 快照中的 `last_commit` 不构成变更证据，避免标签自触发。
+PR 必须开启、带 RDV 标签，且有代码更新证据才派发 `reset-atomgit-rdv-labels.yml`：`changes.latest_merge_request_diff_id` 表示新 diff；也接受 `changes.newrev` / `last_commit` / `sha` 的变化，或事件的 `oldrev` 与目标 commit 不同。含 `previous` 时必须与 `current` 不同。仅更新时间、标题、文件列表或标签变化都不算代码更新，即使标签事件同时携带 `updated_at` 和非空顶层 `labels`。普通 PR 快照中的 `last_commit.id` 或 `git_commit_no` 不构成变更证据，`git_target_branch_commit_no` 是目标分支的提交，也不用于证明源代码更新。`update_reason` 可提供上下文，但不作为唯一判据，避免依赖平台对更新原因的取值。
 
-网关只筛选字段并传递 `pr_number`、`event_sha` 与 `event_updated_at`。目标 commit 优先取 `newrev` / `last_commit` / `sha`，时间取 `changes.updated_at.current`，回退到 PR 属性的 `updated_at`。脚本重新读取 PR，head 与事件 commit 不符时返回 `stale_event`；同时核对更新时间，保护排队期间在同一 commit 上新打的标签。拿不到目标 commit 时以时间保守兜底；两者都缺失则报错且不删除。
+网关只筛选字段并传递 `pr_number`、`event_sha` 与 `event_updated_at`。目标 commit 取变化字段的 `newrev` / `last_commit` / `sha`，回退到 PR 属性的 `last_commit.id` / `git_commit_no`；`oldrev` 是旧提交，不能作为目标 head。时间取 `changes.updated_at.current`，回退到 PR 属性的 `updated_at`。脚本重新读取 PR，head 与事件 commit 不符时返回 `stale_event`；同时核对更新时间，保护排队期间在同一 commit 上新打的标签。拿不到目标 commit 时以时间保守兜底；两者都缺失则报错且不删除。
 
 `RDV_RESET_ACTORS` 仅限制重置路由触发者，不使用通用名单。为空（默认）表示不限制，否则按逗号分隔用户名、忽略大小写匹配。仍须通过 webhook 密码校验。
 

@@ -596,19 +596,39 @@ def _actor_not_in(excluded: str) -> Predicate:
     return check
 
 
+def _commit_id(value: Any) -> str:
+    if isinstance(value, dict):
+        value = value.get("id") or value.get("sha")
+    return value if isinstance(value, str) else ""
+
+
 def _is_update_only(p: dict[str, Any], c: Ctx) -> bool:
-    """是 PR 的普通更新（不是 open/merge/close，也不是只改标签）。"""
+    """Require a new diff or changed commit identity, never metadata alone."""
     oa = p.get("object_attributes") or {}
     if oa.get("action") != "update":
         return False
-    # 只改了标签的事件不触发：那种是自己删标签产生的回环
     changes = p.get("changes") or {}
-    keys = set(changes)
-    if keys and keys <= {"enterprise_labels", "labels", "updated_at"}:
-        return False
-    return bool(keys & {"oldrev", "newrev", "last_commit", "sha"}
-                or oa.get("oldrev") or oa.get("newrev")
-                or p.get("oldrev") or p.get("newrev"))
+    # Label-only events must not loop back, including the newer AtomGit shape
+    # changes={updated_at: {current: ...}} with populated top-level labels.
+    # update_reason is optional context, not stable evidence of a code update.
+    for key in ("latest_merge_request_diff_id", "newrev", "last_commit", "sha"):
+        change = changes.get(key)
+        if isinstance(change, dict):
+            current = change.get("current")
+            previous = change.get("previous")
+            if key == "last_commit":
+                current, previous = _commit_id(current), _commit_id(previous)
+            if current and ("previous" not in change or current != previous):
+                return True
+    # oldrev is the PREVIOUS commit, so compare it with the target commit.
+    # A last_commit snapshot on its own also occurs on metadata/label events.
+    commit = _commit_id(oa.get("last_commit") or p.get("last_commit"))
+    target = (oa.get("newrev") or p.get("newrev") or commit or oa.get("git_commit_no"))
+    old = oa.get("oldrev") or p.get("oldrev")
+    if not old:
+        change = changes.get("oldrev") or {}
+        old = change.get("current") if isinstance(change, dict) else change
+    return bool(old and target and old != target)
 
 
 def _rdv_reset_actor_allowed(p: dict[str, Any], c: Ctx) -> bool:
@@ -624,13 +644,12 @@ def _rdv_event_sha(p: dict[str, Any]) -> str:
         value = changes.get(key) or {}
         if isinstance(value, dict):
             value = value.get("current")
-        if isinstance(value, dict):
-            value = value.get("id") or value.get("sha")
-        if isinstance(value, str) and value:
+        value = _commit_id(value)
+        if value:
             return value
-    commit = oa.get("last_commit") or p.get("last_commit") or {}
-    return (oa.get("newrev") or p.get("newrev") or commit.get("id")
-            or commit.get("sha") or oa.get("sha") or "")
+    commit = _commit_id(oa.get("last_commit") or p.get("last_commit"))
+    return (oa.get("newrev") or p.get("newrev") or commit
+            or oa.get("git_commit_no") or oa.get("sha") or "")
 
 
 def _actor_in(allowed: str, *, allow_empty: bool = False) -> Predicate:

@@ -67,7 +67,8 @@ def remove(api, pr_number, event_updated_at="", event_sha=""):
     if event_sha:
         head = pr.get("head") or {}
         commit = pr.get("last_commit") or {}
-        current_sha = head.get("sha") or commit.get("id") or commit.get("sha") or pr.get("sha")
+        current_sha = (head.get("sha") or commit.get("id") or commit.get("sha")
+                       or pr.get("git_commit_no") or pr.get("sha"))
         if not isinstance(current_sha, str) or current_sha.casefold() != event_sha.casefold():
             return "stale_event"
     if event_time is not None and timestamp(pr.get("updated_at")) > event_time:

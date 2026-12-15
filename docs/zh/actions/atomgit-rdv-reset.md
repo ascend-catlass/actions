@@ -13,7 +13,7 @@
 
 ## 什么时候用
 
-PR 更新事件有代码 commit 变更证据、且带上述任一标签时，由网关派发。仅 `updated_at` 或标签变化不会触发，即使顶层 `labels` 非空。
+PR 更新事件有新 diff（`changes.latest_merge_request_diff_id`）或代码 commit 变更证据、且带上述任一标签时，由网关派发。仅 `updated_at` 或标签变化不会触发，即使顶层 `labels` 非空。
 
 ## 执行过程
 

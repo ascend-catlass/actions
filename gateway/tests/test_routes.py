@@ -1710,12 +1710,48 @@ def test_rdv_reset_requires_code_change_evidence():
                  ("updated_at", "enterprise_labels"), ("title",), ("files",), ("labels", "updated_at")):
         p = rdv_payload(changes={key: {"current": "value"} for key in keys})
         assert call(p)[1].get("ignored") is True, keys
-    for key in ("oldrev", "newrev", "last_commit", "sha"):
+    for key in ("latest_merge_request_diff_id", "newrev", "last_commit", "sha"):
         p = rdv_payload()
         p["changes"] = {"updated_at": p["changes"]["updated_at"],
                         key: {"current": "b" * 40}}
         assert call(p)[1].get("action") == "rdv_reset", key
         assert sent[-1][1]["event_updated_at"] == "2026-10-28T10:00:00+08:00"
+
+
+def test_rdv_reset_current_atomgit_payload():
+    # AtomGit now reports metadata/label updates with only updated_at in changes,
+    # while top-level labels already include the newly applied RDV result.
+    p = rdv_payload(changes={"updated_at": {"current": "2026-10-28T10:00:00+08:00"}})
+    p["object_attributes"]["last_commit"] = {"id": "b" * 40}
+    p["object_attributes"]["update_reason"] = "label"
+    assert call(p)[1].get("ignored") is True
+    p["changes"]["latest_merge_request_diff_id"] = {"current": 2345}
+    assert call(p)[1].get("action") == "rdv_reset"
+    assert sent[-1][1]["event_sha"] == "b" * 40
+
+
+def test_rdv_reset_compares_oldrev_with_target():
+    p = rdv_payload(changes={"updated_at": {"current": "2026-10-28T10:00:00+08:00"}})
+    p["object_attributes"]["oldrev"] = "a" * 40
+    p["object_attributes"]["last_commit"] = {"id": "b" * 40}
+    assert call(p)[1].get("action") == "rdv_reset"
+    assert sent[-1][1]["event_sha"] == "b" * 40
+    p["object_attributes"]["oldrev"] = "b" * 40
+    assert call(p)[1].get("ignored") is True
+    del p["object_attributes"]["last_commit"]
+    assert call(p)[1].get("ignored") is True
+
+
+def test_rdv_reset_unchanged_diff_or_commit_is_not_code_update():
+    for key in ("latest_merge_request_diff_id", "last_commit", "sha", "newrev"):
+        for value in ("b" * 40, "", None):
+            p = rdv_payload(changes={key: {"previous": value, "current": value}})
+            assert call(p)[1].get("ignored") is True, (key, value)
+    p = rdv_payload(changes={"last_commit": {
+        "previous": {"id": "b" * 40, "title": "old metadata"},
+        "current": {"id": "b" * 40, "title": "new metadata"},
+    }})
+    assert call(p)[1].get("ignored") is True
 
 
 def test_rdv_reset_real_label_fixture_is_ignored():

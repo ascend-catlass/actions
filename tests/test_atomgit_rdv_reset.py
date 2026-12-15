@@ -1,5 +1,7 @@
 """Tests for scripts/atomgit_rdv_reset.py (no network)."""
 import importlib.util
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -113,6 +115,18 @@ class RdvResetTests(unittest.TestCase):
     def test_equivalent_timezones_can_remove_labels(self):
         api = FakeAPI(labels=["RDV-SUCC"], updated_at="2026-10-28T10:00:00+08:00")
         self.assertEqual(load().remove(api, "100", EVENT_TIME), "removed:RDV-SUCC")
+
+    def test_stale_result_is_written_for_publishers(self):
+        module = load()
+        api = FakeAPI(labels=["RDV-SUCC"], sha="b" * 40)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            with mock.patch.dict(os.environ, PR_NUMBER="100", EVENT_SHA="a" * 40,
+                                 EVENT_UPDATED_AT=EVENT_TIME, GITHUB_OUTPUT=str(output)), \
+                    mock.patch.object(module, "AtomGitAPI", return_value=api):
+                module.main()
+            self.assertEqual(output.read_text(encoding="utf-8"), "result=stale_event\n")
+        self.assertFalse([c for c in api.calls if c[0] == "DELETE"])
 
     def test_invalid_versions_never_delete(self):
         for bad in (None, "", "bad", "2026-10-28T02:00:00"):
