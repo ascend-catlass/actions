@@ -15,7 +15,7 @@ test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
 TOOLCHAIN
 bash "$WORK_ROOT/catccos/3rdparty/catlass/python/tla_dsl/.joint-cibw-toolchain.sh"
 # Static Docker CLI, installed only in this disposable launcher container.
-curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 \
+curl --fail --location --retry 3 --connect-timeout 20 \
   "https://mirrors.huaweicloud.com/docker-ce/linux/static/stable/${TARGET_ARCH}/docker-28.5.1.tgz" \
   -o "$WORK_ROOT/tmp/docker.tgz"
 tar -xzf "$WORK_ROOT/tmp/docker.tgz" -C /usr/local/bin --strip-components=1 docker/docker
