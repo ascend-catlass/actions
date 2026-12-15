@@ -29,6 +29,14 @@ Rejection happens in the gateway, so requests off the allow list consume no Acti
 | PR gains the `ci-pipeline-passed` label, PR open | `reply-atomgit-ci-passed.yml` | `pr_number` |
 | Issue opened or reopened, not confidential | `reply-atomgit-issue.yml` | `issue_url`, `publish` |
 
+## RDV label reset
+
+Dispatch `reset-atomgit-rdv-labels.yml` only for open PRs carrying an RDV label with commit change fields in `changes`: `oldrev`, `newrev`, `last_commit` or `sha` (event `oldrev` / `newrev` are also accepted). Timestamp, title, file-list or label changes alone are not code updates, even if a label event includes both `updated_at` and populated top-level `labels`. A normal PR snapshot containing `last_commit` is not change evidence; label operations cannot trigger themselves.
+
+The gateway only filters fields and forwards `pr_number`, `event_sha` and `event_updated_at`. Target commit prefers `newrev` / `last_commit` / `sha`; time comes from `changes.updated_at.current`, falling back to PR attribute `updated_at`. The script reads the live PR and returns `stale_event` if its head differs. It also checks update time to protect labels applied to the same commit while queued. When no target commit is available, time provides a conservative fallback; missing both versions fails without deleting.
+
+`RDV_RESET_ACTORS` restricts only the reset route, independently of the general allow list: empty (the default) allows all actors; otherwise usernames are comma separated and case insensitive. Webhook password authentication still applies.
+
 ## Multiple repositories
 
 One gateway can serve several repositories, declared through `REPOS`:
@@ -105,6 +113,7 @@ A long-lived service listening on `8000` inside the container, mapped to `127.0.
 | `REPOS` | | Managed repositories, `owner/repo:sig[:branch]`, comma separated; optional for a single repo |
 | `TARGET_BRANCH` | | Target branch required by `rdvcompile` |
 | `CI_PASSED_LABEL` | | Label that triggers the CI reminder |
+| `RDV_RESET_ACTORS` | | Reset trigger actors; empty by default allows all, otherwise comma separated and case insensitive |
 | `ATOMGIT_WEB` | | AtomGit web domain, default `atomgit.com`; used for source links and the Issue URL passed to workflows |
 | `DATA_DIR` | | Data directory holding the event DB and allow-list config |
 

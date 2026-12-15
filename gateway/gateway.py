@@ -604,18 +604,42 @@ def _is_update_only(p: dict[str, Any], c: Ctx) -> bool:
     # 只改了标签的事件不触发：那种是自己删标签产生的回环
     changes = p.get("changes") or {}
     keys = set(changes)
-    if keys and keys <= {"enterprise_labels", "labels"}:
+    if keys and keys <= {"enterprise_labels", "labels", "updated_at"}:
         return False
-    return True
+    return bool(keys & {"oldrev", "newrev", "last_commit", "sha"}
+                or oa.get("oldrev") or oa.get("newrev")
+                or p.get("oldrev") or p.get("newrev"))
 
 
-def _actor_in(allowed: str) -> Predicate:
+def _rdv_reset_actor_allowed(p: dict[str, Any], c: Ctx) -> bool:
+    """An empty reset actor list allows all authenticated webhook actors."""
+    return _actor_in(RDV_RESET_ACTORS, allow_empty=True)(p, c)
+
+
+def _rdv_event_sha(p: dict[str, Any]) -> str:
+    """Forward commit identity; the reset script validates it against the live PR."""
+    changes = p.get("changes") or {}
+    oa = p.get("object_attributes") or {}
+    for key in ("newrev", "last_commit", "sha"):
+        value = changes.get(key) or {}
+        if isinstance(value, dict):
+            value = value.get("current")
+        if isinstance(value, dict):
+            value = value.get("id") or value.get("sha")
+        if isinstance(value, str) and value:
+            return value
+    commit = oa.get("last_commit") or p.get("last_commit") or {}
+    return (oa.get("newrev") or p.get("newrev") or commit.get("id")
+            or commit.get("sha") or oa.get("sha") or "")
+
+
+def _actor_in(allowed: str, *, allow_empty: bool = False) -> Predicate:
     """触发者必须在允许列表里（逗号分隔）。"""
     names = {a.strip().casefold() for a in (allowed or "").split(",") if a.strip()}
 
     def check(p: dict[str, Any], c: Ctx) -> bool:
         who = ((p.get("user") or {}).get("username") or "").casefold()
-        return bool(names) and who in names
+        return (allow_empty and not names) or who in names
     return check
 
 
@@ -689,9 +713,15 @@ ROUTES: list[dict[str, Any]] = [
             _project_managed,
             _pr_open,
             _is_update_only,
+            _rdv_reset_actor_allowed,
             _has_any_label(RDV_LABELS),
         ],
-        "inputs": lambda p: {"pr_number": str((p.get("object_attributes") or {}).get("iid"))},
+        "inputs": lambda p: {
+            "pr_number": str((p.get("object_attributes") or {}).get("iid")),
+            "event_sha": _rdv_event_sha(p),
+            "event_updated_at": ((p.get("changes") or {}).get("updated_at") or {}).get("current")
+            or (p.get("object_attributes") or {}).get("updated_at") or "",
+        },
     },
     {
         "action": "issue_analysis",
