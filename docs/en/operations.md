@@ -1,6 +1,5 @@
 # Build and runner operations
 
-[���Ĺ�����](../zh/workflows.md) �� [English workflows](workflows.md)
 
 - `install-cann-weekly.yml` scans the official CANN `software/master/` mirror
   daily at 02:00 Asia/Shanghai (18:00 UTC), or on manual dispatch. One pinned
@@ -88,13 +87,13 @@
   Asia/Shanghai and publishes the validated `ascend-catlass` wheels to GitHub Releases.
   The separate package index still filters the old name; download wheels directly
   until that index is migrated. Its independent Read the Docs matrix job also triggers Chinese
-  and English `latest` builds; see [secret setup and Jenkins cutover](workflows.md#read-the-docs-daily-builds).
+  and English `latest` builds; see the internal team Feishu documentation for secret setup and Jenkins cutover.
 - `release-dsl-wheel.yml` verifies that an exact AtomGit tag exists before it
   starts a build, then publishes the same validated wheels to PyPI and the
   corresponding AtomGit Release. PyPI additionally receives a same-version
   metadata-only `ascend-catlass-dsl` wheel requiring `ascend-catlass==X.Y.Z`,
   after the main upload succeeds. The compatibility wheel is excluded from
-  AtomGit assets. See [migration and retry requirements](workflows.md#python-package-names-and-compatibility-releases). AtomGit uploads use the dedicated X64 DSL
+  AtomGit assets. See the internal team Feishu documentation for migration and retry requirements. AtomGit uploads use the dedicated X64 DSL
   worker (`179.214.4.3`), which can reach GitHub and AtomGit from the same host.
   The job has a 60-minute timeout. Use `artifact_run_id`
   to retry publication with an existing new-format bundle without rebuilding wheels.
