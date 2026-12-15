@@ -15,14 +15,16 @@ test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
 TOOLCHAIN
 bash "$WORK_ROOT/catccos/3rdparty/catlass/python/tla_dsl/.joint-cibw-toolchain.sh"
 # Static Docker CLI, installed only in this disposable launcher container.
-curl --fail --location --retry 3 "https://download.docker.com/linux/static/stable/${TARGET_ARCH}/docker-28.5.1.tgz" -o "$WORK_ROOT/tmp/docker.tgz"
+curl --fail --location --retry 3 --retry-all-errors --connect-timeout 20 \
+  "https://mirrors.huaweicloud.com/docker-ce/linux/static/stable/${TARGET_ARCH}/docker-28.5.1.tgz" \
+  -o "$WORK_ROOT/tmp/docker.tgz"
 tar -xzf "$WORK_ROOT/tmp/docker.tgz" -C /usr/local/bin --strip-components=1 docker/docker
 python -m pip install 'cibuildwheel==4.2.1' 'wheel==0.45.1' packaging
 export CIBW_BUILD='cp310-* cp311-* cp312-* cp313-*'
 export CIBW_ARCHS_LINUX="$TARGET_ARCH"
 export CIBW_SKIP='*-musllinux_*'
 export CIBW_REPAIR_WHEEL_COMMAND_LINUX=''
-export CIBW_CONTAINER_ENGINE="docker; create_args: -v $NPUIR_HOST_PATH:/opt/AscendNPU-IR:ro"
+export CIBW_CONTAINER_ENGINE="docker; create_args: -v $NPUIR_HOST_PATH:/opt/AscendNPU-IR:ro --label joint-cibw-run=${WORK_ROOT##*/}"
 export CIBW_ENVIRONMENT="CMAKE_BUILD_TYPE=Release ASCEND_HOME_PATH=\"\" CATLASS_DSL_PREBUILT_ASCENDNPU_IR=/opt/AscendNPU-IR CATLASS_DSL_ASCENDNPU_IR_ROOT=/opt/AscendNPU-IR CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=/opt/AscendNPU-IR/build/install CC=/usr/bin/clang CXX=/usr/bin/clang++ LDFLAGS=-fuse-ld=lld CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=$PACKAGE_VERSION PIP_INDEX_URL=$PIP_INDEX_URL PIP_TRUSTED_HOST=$PIP_TRUSTED_HOST"
 catlass="$WORK_ROOT/catccos/3rdparty/catlass"
 python -m cibuildwheel "$catlass/python/tla_dsl" --output-dir "$WORK_ROOT/wheelhouse"

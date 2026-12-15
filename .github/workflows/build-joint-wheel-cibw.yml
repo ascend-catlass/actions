@@ -166,8 +166,22 @@ jobs:
           expected="${GITHUB_WORKSPACE}/.joint-cibw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           [[ "$WORK_ROOT" == "$expected" && "$WORK_ROOT" != / ]] || exit 1
           docker rm -f "joint-cibw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" 2>/dev/null || true
+          containers=$(docker ps -aq --filter "label=joint-cibw-run=${WORK_ROOT##*/}")
+          if [[ -n "$containers" ]]; then
+            docker rm -f $containers
+          fi
           # Container-created objects are owned by root; delete within a disposable container.
           if [[ -d "$WORK_ROOT" ]]; then
-            docker run --rm -v "$WORK_ROOT:/cleanup" alpine:3.22 sh -c 'find /cleanup -mindepth 1 -delete'
+            if [[ "$TARGET_ARCH" == x86_64 ]]; then
+              image=$CIBW_MANYLINUX_X86_64_IMAGE
+            else
+              image=$CIBW_MANYLINUX_AARCH64_IMAGE
+            fi
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker run --rm --pull never -v "$WORK_ROOT:/cleanup" "$image" bash -c 'find /cleanup -mindepth 1 -delete'
+            else
+              # No build container could have started without the pinned image.
+              find "$WORK_ROOT" -mindepth 1 -delete
+            fi
             rmdir "$WORK_ROOT"
           fi
