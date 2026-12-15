@@ -20,7 +20,7 @@ AtomGit 的 webhook 指向 [gateway/](gateway/gateway.py)，由它完成鉴权�
 | 每日构建 | [nightly-dsl-wheel](.github/workflows/nightly-dsl-wheel.yml) | 每日 01:00，构建双架构 DSL wheel，发布到 GitHub 包索引 |
 | 稳定发布 | [release-dsl-wheel](.github/workflows/release-dsl-wheel.yml) | 手动校验版本 tag，构建并发布 PyPI、AtomGit Release |
 | 公共构建 | [build-dsl-wheel](.github/workflows/build-dsl-wheel.yml) | 被 nightly/release 复用，也可手动构建 |
-| ?????? | [build-joint-wheel-cibw](.github/workflows/build-joint-wheel-cibw.yml) | ?????????cibuildwheel ?? CATLASS ??? CATCCOS???????? |
+| 临时联合构建 | [build-joint-wheel-cibw](.github/workflows/build-joint-wheel-cibw.yml) | 临时联合出包入口：cibuildwheel 构建 CATLASS 并注入 CATCCOS，手动选择双架构 |
 | NPUIR 依赖 | [20261013](.github/workflows/build-ascendnpu-ir-20261013.yml) / [20260720 旧版](.github/workflows/build-ascendnpu-ir-20260720.yml) | 按源码与架构准备归档；**旧版保留用于定位问题** |
 | 环境维护 | [install-cann-weekly](.github/workflows/install-cann-weekly.yml) | 每日 02:00，安装同一 CANN weekly 构建到双架构主机 |
 | 镜像同步 | [sync-atomgit](.github/workflows/sync-atomgit.yml) | 每日 02:00，同步 AtomGit master 与 tags 到 GitHub |
