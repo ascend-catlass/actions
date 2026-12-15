@@ -24,5 +24,5 @@ fetch shmem "$SHMEM_SHA" "$WORK_ROOT/catccos/3rdparty/shmem"
 [[ "$(git -C "$WORK_ROOT/catccos/3rdparty/catlass" ls-tree HEAD python/tla_dsl/3rdparty/AscendNPU-IR | awk '{print $3}')" == "$NPUIR_SHA" ]]
 # CATCCOS FORCE-overwrites -DCATLASS_INCLUDE_DIR with its default. Preserve
 # the explicit selected tree so a stale default checkout cannot supply headers.
-git -C "$WORK_ROOT/catccos" apply --check "$GITHUB_WORKSPACE/scripts/catccos-include.patch"
-git -C "$WORK_ROOT/catccos" apply "$GITHUB_WORKSPACE/scripts/catccos-include.patch"
+git -C "$WORK_ROOT/catccos" apply --check "$REPO_DIR/scripts/catccos-include.patch"
+git -C "$WORK_ROOT/catccos" apply "$REPO_DIR/scripts/catccos-include.patch"
