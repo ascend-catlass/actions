@@ -88,8 +88,9 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: resolve
     strategy:
+      # x86_64 and aarch64 are separate self-hosted machines, so the two matrix
+      # legs have no shared resource to serialise; they build in parallel.
       fail-fast: false
-      max-parallel: 1
       matrix: ${{ fromJSON(needs.resolve.outputs.build_matrix) }}
     runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, '${{ matrix.runner_arch }}']
     timeout-minutes: 900
