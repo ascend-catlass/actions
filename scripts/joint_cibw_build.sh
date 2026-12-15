@@ -26,10 +26,9 @@ mkdir "$WORK_ROOT/tmp"
 docker run --rm --name "joint-cibw-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
-  -v "$REPO_DIR:$REPO_DIR:ro" \
   -v "$NPUIR_PATH:/opt/AscendNPU-IR:ro" \
   -v "$cann:/opt/cann:ro" \
-  -w "$REPO_DIR" \
+  -w "$GITHUB_WORKSPACE" \
   -e WORK_ROOT -e TARGET_ARCH -e CATLASS_SHA -e CATCCOS_SHA -e SHMEM_SHA -e NPUIR_SHA \
   -e PACKAGE_VERSION -e PIP_INDEX_URL -e PIP_TRUSTED_HOST \
   -e CIBW_MANYLINUX_X86_64_IMAGE -e CIBW_MANYLINUX_AARCH64_IMAGE \

@@ -101,7 +101,6 @@ jobs:
       NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
       PACKAGE_VERSION: ${{ needs.resolve.outputs.package_version }}
       WORK_ROOT: ${{ github.workspace }}/.joint-cibw-${{ github.run_id }}-${{ github.run_attempt }}
-      REPO_DIR: ${{ github.workspace }}/repo
       CIBW_MANYLINUX_X86_64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c
       CIBW_MANYLINUX_AARCH64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f
       # Commands run inside both the launcher and cibuildwheel's build image;
@@ -116,26 +115,10 @@ jobs:
         /usr/bin/ld.lld --version | grep -F 'LLD 19.1.7'
         test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
     steps:
-      # The build pool can reach codeload/API, but cannot reach github.com:443.
-      # Download the exact workflow commit without requiring a GitHub git fetch.
-      - name: Download workflow repository from codeload
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$REPO_DIR" == "$GITHUB_WORKSPACE/repo" && ! -e "$REPO_DIR" && ! -L "$REPO_DIR" ]] || {
-            echo "::error::Refusing to reuse an existing repository directory: $REPO_DIR"
-            exit 1
-          }
-          archive="$RUNNER_TEMP/joint-cibw-repo-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tgz"
-          [[ ! -e "$archive" ]] || exit 1
-          trap 'rm -f -- "$archive"' EXIT
-          curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 180 \
-            -o "$archive" "https://codeload.github.com/ascend-catlass/actions/tar.gz/${GITHUB_SHA}"
-          mkdir "$REPO_DIR"
-          printf '%s\n' "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" > "$REPO_DIR/.joint-cibw-owner"
-          tar -xzf "$archive" -C "$REPO_DIR" --strip-components=1
-          test -f "$REPO_DIR/scripts/joint_cibw_build.sh"
-          test -f "$REPO_DIR/scripts/catccos-include.patch"
+      - uses: actions/checkout@v4
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
       - name: Find matching dated NPUIR archive
         id: archive_date
         shell: bash
@@ -156,7 +139,7 @@ jobs:
           exit 1
       - name: Validate worker-local NPUIR
         id: npuir
-        uses: ./repo/.github/actions/npuir-local-archive
+        uses: ./.github/actions/npuir-local-archive
         with:
           operation: lookup
           source_sha: ${{ env.NPUIR_SHA }}
@@ -173,12 +156,12 @@ jobs:
         shell: bash
         env:
           ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
-        run: bash "$REPO_DIR/scripts/joint_cibw_checkout.sh"
+        run: bash scripts/joint_cibw_checkout.sh
       - name: Build four CATLASS wheels and inject native CATCCOS
         shell: bash
         env:
           NPUIR_PATH: ${{ steps.npuir.outputs.path }}
-        run: bash "$REPO_DIR/scripts/joint_cibw_build.sh"
+        run: bash scripts/joint_cibw_build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: joint-cibw-wheels-${{ matrix.target_arch }}
@@ -213,12 +196,4 @@ jobs:
               find "$WORK_ROOT" -mindepth 1 -delete
             fi
             rmdir "$WORK_ROOT"
-          fi
-          if [[ -e "$REPO_DIR" || -L "$REPO_DIR" ]]; then
-            [[ "$REPO_DIR" == "$GITHUB_WORKSPACE/repo" && ! -L "$REPO_DIR" &&
-               "$(cat "$REPO_DIR/.joint-cibw-owner")" == "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]] || {
-              echo "::error::Refusing to clean an unowned repository directory: $REPO_DIR"
-              exit 1
-            }
-            rm -rf -- "$REPO_DIR"
           fi
