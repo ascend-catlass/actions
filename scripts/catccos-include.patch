@@ -1,0 +1,14 @@
+diff --git a/python/tla_dist_dsl/csrc/mlir/CMakeLists.txt b/python/tla_dist_dsl/csrc/mlir/CMakeLists.txt
+--- a/python/tla_dist_dsl/csrc/mlir/CMakeLists.txt
++++ b/python/tla_dist_dsl/csrc/mlir/CMakeLists.txt
+@@ -117,7 +117,9 @@ endif()
+ 
+ set(TLA_DIST_CATLASS_INCLUDE_DIR "${CATCCOS_ROOT}/3rdparty/catlass/include")
+ set(TLA_DSL_SHMEM_ROOT "${TLA_DIST_DSL_SHMEM_ROOT}" CACHE PATH "" FORCE)
+-set(CATLASS_INCLUDE_DIR "${TLA_DIST_CATLASS_INCLUDE_DIR}" CACHE PATH "" FORCE)
++if(NOT DEFINED CATLASS_INCLUDE_DIR OR "${CATLASS_INCLUDE_DIR}" STREQUAL "")
++  set(CATLASS_INCLUDE_DIR "${TLA_DIST_CATLASS_INCLUDE_DIR}" CACHE PATH "")
++endif()
+ set(TLA_DIST_UPSTREAM_MLIR_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/tla")
+ add_subdirectory("${CATLASS_TLA_DSL_ROOT}/csrc/mlir"
+                  "${TLA_DIST_UPSTREAM_MLIR_BINARY_DIR}")

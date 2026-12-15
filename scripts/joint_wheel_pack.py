@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timezone
 from email.parser import Parser
 import json
+import hashlib
 from pathlib import Path
 import re
 import shutil
@@ -89,9 +90,12 @@ def main():
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--cann-version", required=True)
     parser.add_argument("--python-version", required=True)
+    parser.add_argument("--catccos-patch", type=Path, help="Applied source patch, recorded by SHA256")
     args = parser.parse_args()
     info = {name: getattr(args, name) for name in (
         "package_version", "catlass_sha", "catccos_sha", "shmem_sha", "npuir_sha", "cann_version", "python_version")}
+    if args.catccos_patch:
+        info["catccos_patch_sha256"] = hashlib.sha256(args.catccos_patch.read_bytes()).hexdigest()
     for name in ("catlass_sha", "catccos_sha", "shmem_sha", "npuir_sha"):
         if not re.fullmatch(r"[0-9a-f]{40}", info[name]):
             parser.error(f"{name} must be an exact SHA")

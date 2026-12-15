@@ -97,6 +97,22 @@ class PackTests(unittest.TestCase):
                 self.skipTest('Directory symlinks require Windows Developer Mode or elevated rights')
         self.test_injection_dereferences_sources_and_preserves_metadata_headers()
 
+    def test_repaired_manylinux_tags_survive_repacking(self):
+        platform_tag = 'manylinux_2_27_x86_64.manylinux_2_28_x86_64'
+        path = self.root / f'ascend_catlass-2.3.1b1-cp312-cp312-{platform_tag}.whl'
+        with zipfile.ZipFile(self.wheel) as source, WheelFile(path, 'w') as target:
+            for name in source.namelist():
+                if name.endswith('/RECORD'):
+                    continue
+                content = source.read(name)
+                if name.endswith('/WHEEL'):
+                    content = content.replace(b'linux_x86_64', platform_tag.encode())
+                target.writestr(name, content)
+        self.wheel = path
+        result = self.pack()
+        self.assertEqual(result.name, path.name)
+        verify_wheel(result, '2.3.1b1', 'x86_64', source_bitcode=True)
+
     def test_missing_native_payload_fails(self):
         (self.native / 'bin/TlaDistCompile').unlink()
         with self.assertRaisesRegex(ValueError, 'Missing CATCCOS'):
