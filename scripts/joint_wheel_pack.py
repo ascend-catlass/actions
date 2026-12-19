@@ -74,6 +74,14 @@ def merge_wheel(wheel, catccos_source, build_dir, output_dir, info):
         headers = re.sub(r"(?im)^Requires-Dist: cann[-_]shmem[^\n]*\n?", "", headers)
         metadata.write_text(headers.rstrip() + f"\nRequires-Dist: cann-shmem=={SHMEM_VERSION}\n\n" + body,
                             encoding="utf-8", newline="\n")
+        # CATLASS wheels ship a top_level.txt that only names catlass; importlib.metadata
+        # uses it (instead of RECORD) for packages_distributions(), so CATCCOS's official
+        # wheel_smoke check cannot attribute catccos to this wheel unless it is listed.
+        top_level = next(iter(root.glob("*.dist-info/top_level.txt")), None)
+        if top_level is not None:
+            levels = {line.strip() for line in top_level.read_text(encoding="utf-8").splitlines() if line.strip()}
+            levels.add("catccos")
+            top_level.write_text("\n".join(sorted(levels)) + "\n", encoding="utf-8", newline="\n")
         info = dict(info, package_version=version, shmem_version=SHMEM_VERSION)
         info.setdefault("build_time", datetime.now(timezone.utc).isoformat())
         provenance = json.dumps(info, indent=2, sort_keys=True) + "\n"

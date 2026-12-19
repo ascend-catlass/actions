@@ -51,6 +51,7 @@ class PackTests(unittest.TestCase):
                     archive.writestr(name, content.replace('1.2.3', '2.3.1b1'))
             archive.writestr(self.dist_info+'/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp312-cp312-linux_x86_64\n')
             archive.writestr(self.dist_info+'/METADATA', 'Metadata-Version: 2.1\nName: ascend-catlass\nVersion: 2.3.1b1\nRequires-Dist: numpy>=1.24\n\nLong description\n')
+            archive.writestr(self.dist_info+'/top_level.txt', 'catlass\n')
 
     def pack(self):
         return merge_wheel(self.wheel, self.source, self.root/'build', self.root/'out', self.info)
@@ -70,6 +71,7 @@ class PackTests(unittest.TestCase):
             self.assertIn('cann-shmem==1.9.0.post20261214', metadata.get_all('Requires-Dist'))
             self.assertIn('numpy>=1.24', metadata.get_all('Requires-Dist'))
             self.assertEqual(metadata.get_payload(), 'Long description\n')
+            self.assertEqual(archive.read(self.dist_info+'/top_level.txt').decode().split(), ['catccos', 'catlass'])
             info = json.loads(archive.read('catccos/CATCCOS_BUILD_INFO.json'))
             for key, value in self.info.items():
                 self.assertEqual(info[key], value)
