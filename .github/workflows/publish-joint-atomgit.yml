@@ -66,22 +66,6 @@ jobs:
           ( cd bundle/wheels && sha256sum ./*.whl | sed 's#  \./#  wheels/#' ) > bundle/SHA256SUMS
           cat bundle/SHA256SUMS
 
-      - name: Write release notes
-        env:
-          RUN_ID: ${{ inputs.run_id }}
-          TAG: ${{ inputs.tag }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          {
-            echo "ascend-catlass ${VERSION} joint wheel (CATLASS + CATCCOS)"
-            echo
-            echo "- Source: joint build run ${RUN_ID} (${{ github.server_url }}/${{ github.repository }}/actions/runs/${RUN_ID})"
-            echo "- Wheels: cp310-cp313 for x86_64 and aarch64 (manylinux_2_27/2_28)"
-            echo "- Built from CATLASS tag v${VERSION} and the CATCCOS master recorded in each wheel's CATCCOS_BUILD_INFO.json"
-            echo "- Verified on 179.223.2.2: install, import (both orders), pip check"
-          } > bundle/RELEASE_NOTES.md
-
       - name: Publish through the shared AtomGit release stage
         uses: ./.github/actions/atomgit-release
         with:
@@ -91,4 +75,3 @@ jobs:
           tag: ${{ inputs.tag }}
           version: ${{ inputs.version }}
           bundle: bundle
-          body-file: bundle/RELEASE_NOTES.md
