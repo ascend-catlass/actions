@@ -19,6 +19,10 @@ inputs:
   bundle:
     description: Validated release bundle directory
     required: true
+  body-file:
+    description: Optional UTF-8 release notes used when creating a new release
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -39,4 +43,5 @@ runs:
         repository: ${{ inputs.owner }}/${{ inputs.repo }}
         tag: ${{ inputs.tag }}
         name: ascend-catlass ${{ inputs.version }}
+        body-file: ${{ inputs.body-file }}
         assets-file: ${{ inputs.bundle }}/assets.json
