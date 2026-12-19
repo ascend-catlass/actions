@@ -29,7 +29,7 @@ def gitlink(repo, path):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as temporary:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         root = Path(temporary)
         catlass, catlass_sha = checkout(root, "catlass", os.environ["CATLASS_REF"])
         _, catccos_sha = checkout(root, "catccos", os.environ["CATCCOS_REF"])
