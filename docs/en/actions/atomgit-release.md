@@ -47,6 +47,7 @@ This is a steps excerpt, not a complete workflow. Prepare the source directory, 
 | `tag` | Yes | — | Exact release tag |
 | `version` | Yes | — | Exact package version |
 | `bundle` | Yes | — | Validated release bundle directory |
+| `body-file` | No | `""` | UTF-8 release notes used when creating a new release; an existing release keeps its body |
 
 Required follows action.yml. Some optional fields become necessary for a particular operation; see the process and notes.
 
