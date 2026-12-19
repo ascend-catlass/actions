@@ -52,8 +52,16 @@ def merge_wheel(wheel, catccos_source, build_dir, output_dir, info):
         shutil.copytree(catccos_source, root / "catccos", symlinks=False,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.so"))
         # copytree follows directory and file links, including bc_src's external trees.
+        # CATCCOS also links its shmem source tree into bc_src/shmem for offline builds.
+        # The wheel must not carry that tree: headers come from the installed
+        # cann-shmem package and upstream packaging excludes that link as well.
+        def ignore_native(directory, names):
+            ignored = {n for n in names if n == "__pycache__" or n.endswith(".pyc")}
+            if Path(directory) == native / "bc_src":
+                ignored.add("shmem")
+            return ignored
         shutil.copytree(native, root / "catccos/tla_dist", dirs_exist_ok=True,
-                        symlinks=False, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                        symlinks=False, ignore=ignore_native)
         metadata = next(root.glob("*.dist-info/METADATA"))
         text = metadata.read_text(encoding="utf-8")
         parsed = Parser().parsestr(text)

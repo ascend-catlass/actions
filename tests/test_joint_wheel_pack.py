@@ -97,6 +97,20 @@ class PackTests(unittest.TestCase):
                 self.skipTest('Directory symlinks require Windows Developer Mode or elevated rights')
         self.test_injection_dereferences_sources_and_preserves_metadata_headers()
 
+    def test_shmem_source_link_is_not_injected(self):
+        shmem = self.root / 'shmem-source'
+        (shmem / 'include').mkdir(parents=True)
+        (shmem / 'include/shmem.h').write_text('header')
+        try:
+            (self.native / 'bc_src' / 'shmem').symlink_to(shmem, target_is_directory=True)
+        except OSError:
+            self.skipTest('Directory symlinks require Windows Developer Mode or elevated rights')
+        result = self.pack()
+        with zipfile.ZipFile(result) as archive:
+            names = archive.namelist()
+        self.assertFalse([n for n in names if n.startswith('catccos/tla_dist/bc_src/shmem')])
+        self.assertIn('catccos/tla_dist/bc_src/include/catccos/header.hpp', names)
+
     def test_repaired_manylinux_tags_survive_repacking(self):
         platform_tag = 'manylinux_2_27_x86_64.manylinux_2_28_x86_64'
         path = self.root / f'ascend_catlass-2.3.1b1-cp312-cp312-{platform_tag}.whl'
