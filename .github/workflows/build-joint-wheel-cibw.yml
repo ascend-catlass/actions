@@ -1,4 +1,4 @@
-﻿name: Build joint ascend-catlass wheel (cibuildwheel)
+name: Build joint ascend-catlass wheel (cibuildwheel)
 
 on:
   workflow_dispatch:
@@ -109,10 +109,29 @@ jobs:
         /usr/bin/ld.lld --version | grep -F 'LLD 19.1.7'
         test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
     steps:
-      - uses: actions/checkout@v4
-        timeout-minutes: 10
-        with:
-          persist-credentials: false
+      - name: Checkout with retry on the flaky GitHub link
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in $(seq 1 20); do
+            rm -rf .checkout-tmp
+            if timeout 180 git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+                clone --quiet --depth 1 --branch main "$url" .checkout-tmp; then
+              shopt -s dotglob
+              cp -a .checkout-tmp/. "$GITHUB_WORKSPACE/"
+              rm -rf .checkout-tmp
+              git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+              echo "checkout ok on attempt ${attempt}"
+              exit 0
+            fi
+            echo "checkout attempt ${attempt} failed; retrying"
+            sleep 10
+          done
+          echo "::error::checkout failed after 20 attempts"
+          exit 1
       - name: Find matching dated NPUIR archive
         id: archive_date
         shell: bash
