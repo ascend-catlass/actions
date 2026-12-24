@@ -4,7 +4,7 @@
 
 This repository owns CATLASS community workflows, PR tests, builds and releases. General stages are consumed from [yuantao313/actions](https://github.com/yuantao313/actions); only project policies and hardware stages are maintained here.
 
-Detailed workflow guides (internal documentation; Feishu access required): https://ecnvne0wiuaw.feishu.cn/wiki/WJ7twDBwEiQ7M2kqH7Zcrl7Xncd. Covers the shared wheel build, PR wheel builds, nightly and stable releases, joint wheels, NPUIR archives, PR testing, test stages and logs, community workflows, and environment maintenance and synchronization.
+Detailed workflow guides (internal documentation; Feishu access required): https://ecnvne0wiuaw.feishu.cn/wiki/WJ7twDBwEiQ7M2kqH7Zcrl7Xncd. Covers the shared wheel build, PR wheel builds, nightly and stable releases, NPUIR archives, PR testing, test stages and logs, community workflows, and environment maintenance and synchronization.
 
 ## Inbound entry
 
@@ -20,7 +20,6 @@ Detailed workflow instructions have moved to the team Feishu document library (i
 | Daily build | [nightly-dsl-wheel](.github/workflows/nightly-dsl-wheel.yml) | Daily 01:00; dual-architecture wheels and GitHub package index |
 | Stable release | [release-dsl-wheel](.github/workflows/release-dsl-wheel.yml) | Manual tag validation, wheel build, PyPI and AtomGit publication |
 | Shared wheel build | [build-dsl-wheel](.github/workflows/build-dsl-wheel.yml) | Shared nightly/release build, also manual |
-| Temporary joint build | [build-joint-wheel-cibw](.github/workflows/build-joint-wheel-cibw.yml) | Temporary joint packaging entry: build CATLASS with cibuildwheel and inject CATCCOS, with native architecture selection |
 | NPUIR dependencies | [20261013](.github/workflows/build-ascendnpu-ir-20261013.yml) / [legacy 20260720](.github/workflows/build-ascendnpu-ir-20260720.yml) | Source/architecture-specific archives; legacy entry retained for diagnosis |
 | Environment | [install-cann-weekly](.github/workflows/install-cann-weekly.yml) | Daily 02:00; install the same weekly build on both architectures |
 | Mirror | [sync-atomgit](.github/workflows/sync-atomgit.yml) | Daily 02:00; mirror AtomGit master and tags |
