@@ -138,6 +138,7 @@ jobs:
             rm -rf .checkout-tmp
             if timeout 180 git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
                 clone --quiet --depth 1 --branch main "$url" .checkout-tmp; then
+              find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 ! -name .checkout-tmp -exec rm -rf -- {} +
               shopt -s dotglob
               cp -a .checkout-tmp/. "$GITHUB_WORKSPACE/"
               rm -rf .checkout-tmp
