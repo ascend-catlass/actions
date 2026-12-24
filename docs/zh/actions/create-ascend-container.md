@@ -84,4 +84,3 @@ PR 测试需要统一镜像环境，同时让同一套测试步骤兼容宿主�
 - [.github/actions/create-ascend-container/action.yml](https://github.com/ascend-catlass/actions/blob/main/.github/actions/create-ascend-container/action.yml)
 - [.github/actions/create-ascend-container/create-ascend-container.sh](https://github.com/ascend-catlass/actions/blob/main/.github/actions/create-ascend-container/create-ascend-container.sh)
 - [.github/workflows/test-atomgit-pr.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/test-atomgit-pr.yml)
-- [.github/workflows/build-joint-wheel.yml](https://github.com/ascend-catlass/actions/blob/main/.github/workflows/build-joint-wheel.yml)
