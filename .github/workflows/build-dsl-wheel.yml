@@ -387,6 +387,21 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "Pinned SHMEM commit: ${shmem_sha}"
 
+      - name: Locate CANN headers for the TLA Dist build
+        id: cann_headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          header=$(find /usr/local/Ascend /opt -maxdepth 7 -path '*/include/acl/acl_rt.h' 2>/dev/null | head -1 || true)
+          if [[ -z "${header}" ]]; then
+            echo "::error::CANN headers (include/acl/acl_rt.h) not found on this worker"
+            exit 1
+          fi
+          include_dir=$(dirname "$(dirname "${header}")")
+          test -f "${include_dir}/acl/acl_rt.h"
+          echo "include=${include_dir}" >> "${GITHUB_OUTPUT}"
+          echo "CANN header include directory: ${include_dir}"
+
       - name: Select worker-local NPUIR for CATLASS gitlink
         id: npuir
         uses: ./.github/actions/npuir-local-archive
@@ -452,14 +467,16 @@ jobs:
             docker; create_args:
             -v ${{ steps.npuir.outputs.path }}:/opt/AscendNPU-IR:ro
             -v ${{ steps.shmem.outputs.path }}:/opt/shmem:ro
-          # Upstream CMake checks only whether this legacy variable is defined.
-          # Wheel compilation does not consume CANN; bitcode is compiled at runtime.
-          # TLA Dist is compiled in with the pinned SHMEM device headers.
+            -v ${{ steps.cann_headers.outputs.include }}:/opt/cann/include:ro
+          # TLA Dist compiles against the pinned SHMEM headers, whose common
+          # types include acl/acl_rt.h; only CANN headers are mounted read-only
+          # (no CANN environment, libraries or toolchain). Bitcode still
+          # compiles against CANN at runtime.
           CIBW_ENVIRONMENT: >-
             CMAKE_BUILD_TYPE=Release
             CMAKE_ARGS=-DCATLASS_DSL_ENABLE_DIST=ON
             CATLASS_DSL_SHMEM_ROOT=/opt/shmem
-            ASCEND_HOME_PATH=""
+            ASCEND_HOME_PATH=/opt/cann
             CATLASS_DSL_PREBUILT_ASCENDNPU_IR=/opt/AscendNPU-IR
             CATLASS_DSL_ASCENDNPU_IR_ROOT=/opt/AscendNPU-IR
             CATLASS_DSL_ASCENDNPU_IR_INSTALL_DIR=/opt/AscendNPU-IR/build/install

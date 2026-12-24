@@ -69,14 +69,17 @@ class BaselineTests(unittest.TestCase):
             self.assertTrue(any(j.get('uses') == './.github/workflows/build-dsl-wheel.yml'
                                 for j in workflow(name)['jobs'].values()))
 
-    def test_wheel_build_has_no_host_cann_dependency(self):
+    def test_wheel_build_mounts_only_cann_headers_for_tla_dist(self):
         wheel = workflow('build-dsl-wheel.yml')
         self.assertNotIn('CANN_ROOT', wheel['env'])
         steps = wheel['jobs']['build']['steps']
         build = next(s for s in steps if s['name'] == 'Build wheels')
         env = build['env']
-        self.assertIn('ASCEND_HOME_PATH=""', env['CIBW_ENVIRONMENT'])
-        self.assertNotIn('Ascend/cann', env['CIBW_CONTAINER_ENGINE'])
+        # TLA Dist needs acl headers through the SHMEM device headers; only the
+        # CANN include directory is mounted read-only, without the CANN runtime.
+        self.assertIn('ASCEND_HOME_PATH=/opt/cann', env['CIBW_ENVIRONMENT'])
+        self.assertIn(':/opt/cann/include:ro', env['CIBW_CONTAINER_ENGINE'])
+        self.assertNotIn('lib64', env['CIBW_CONTAINER_ENGINE'])
         self.assertNotIn('set_env.sh', env['CIBW_BEFORE_ALL'])
         self.assertNotIn('Validate CANN', [s['name'] for s in steps])
 
