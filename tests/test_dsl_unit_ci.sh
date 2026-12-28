@@ -15,6 +15,11 @@ SH
 cat > "${fixture}/bin/python" <<'SH'
 #!/usr/bin/env bash
 echo "python:$*" >> "${CALL_LOG}"
+if [[ "$1" == "-" ]]; then
+  cat >/dev/null
+  echo 'cann-shmem==1.9.0.post20261224'
+  exit 0
+fi
 if [[ "$*" == *'pytest'* ]]; then exit "${IR_EXIT:-0}"; fi
 if [[ "$*" == *'pip install'* ]]; then exit "${PIP_EXIT:-0}"; fi
 SH
@@ -29,8 +34,8 @@ runner="${repo}/.github/actions/run-ci-tests/run-dsl-unit-tests.sh"
 bash "${runner}" dsl-dev
 bash "${runner}" dsl-ir
 bash "${runner}" dsl-lit
-grep -q '^dev-build:$' "${CALL_LOG}"
-if grep -Fq 'pip install' "${CALL_LOG}"; then echo 'Dev stage installed image dependencies'; exit 1; fi
+grep -q '^dev-build:--enable-dist$' "${CALL_LOG}"
+grep -q '^python:-m pip install .*cann-shmem==1.9.0.post20261224$' "${CALL_LOG}"
 grep -q '^python:-m pytest -q tests -p no:randomly --durations=20$' "${CALL_LOG}"
 grep -q '^cmake:--build csrc/mlir/build --target check-tla-lit$' "${CALL_LOG}"
 if BUILD_EXIT=5 bash "${runner}" dsl-dev; then echo 'Build failure was hidden'; exit 1; fi
