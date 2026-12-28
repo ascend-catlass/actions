@@ -15,8 +15,25 @@ export PYTHONPATH="${PWD}:${PYTHONPATH:-}"
 
 case "$1" in
     dsl-dev)
-        # Lit and build tools are provisioned in the lab image.
-        bash build.sh
+        # build.sh installs the editable package with --no-build-isolation.
+        # Install cann-shmem explicitly because it is a build-system requirement
+        # and the default RDV image does not preinstall it.
+        shmem_requirement=$(python - <<'PY2'
+import tomllib
+from pathlib import Path
+
+requirements = tomllib.loads(Path("pyproject.toml").read_text())["build-system"]["requires"]
+for requirement in requirements:
+    if requirement.lower().startswith("cann-shmem"):
+        print(requirement)
+        break
+else:
+    raise SystemExit("pyproject.toml does not declare cann-shmem")
+PY2
+        )
+        python -m pip install --disable-pip-version-check --no-cache-dir "$shmem_requirement"
+        # Exercise the distributed compiler path in the RDV development build.
+        bash build.sh --enable-dist
         python -c 'import catlass; print("Dev package:", catlass.__file__)'
         ;;
     dsl-ir)
