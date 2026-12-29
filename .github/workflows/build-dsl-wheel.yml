@@ -343,50 +343,6 @@ jobs:
           echo "CATLASS exact commit: ${source_sha}"
           echo "Required NPUIR commit: ${npuir_sha}"
 
-      - name: Fetch pinned SHMEM headers for the embedded TLA Dist build
-        id: shmem
-        shell: bash
-        env:
-          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN || secrets.GITCODE_TOKEN }}
-        run: |
-          set -euo pipefail
-          submodule_entry=$(git -C "${SOURCE_DIR}" ls-tree HEAD python/tla_dsl/3rdparty/shmem)
-          read -r submodule_mode submodule_type shmem_sha submodule_path <<< "${submodule_entry}"
-          if [[ "${submodule_mode}" != 160000 || "${submodule_type}" != commit || \
-                ! "${shmem_sha}" =~ ^[0-9a-f]{40}$ || \
-                "${submodule_path}" != python/tla_dsl/3rdparty/shmem ]]; then
-            echo "::error::CATLASS does not pin python/tla_dsl/3rdparty/shmem"
-            exit 1
-          fi
-          shmem_dir="${RUNNER_TEMP}/shmem-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          if [[ -e "${shmem_dir}" ]]; then
-            echo "::error::Per-run SHMEM directory already exists: ${shmem_dir}"
-            exit 1
-          fi
-          askpass="${RUNNER_TEMP}/shmem-askpass-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sh"
-          trap 'rm -f -- "${askpass}"' EXIT
-          # The generated helper expands these variables when Git invokes it.
-          # shellcheck disable=SC2016
-          printf '%s\n' \
-            '#!/usr/bin/env bash' \
-            'case "$1" in' \
-            '  *Username*) printf "%s\\n" "x-oauth-basic" ;;' \
-            '  *Password*) printf "%s\\n" "${ATOMGIT_TOKEN}" ;;' \
-            'esac' > "${askpass}"
-          chmod 700 "${askpass}"
-          git init --quiet "${shmem_dir}"
-          git -C "${shmem_dir}" remote add origin https://atomgit.com/cann/shmem.git
-          GIT_ASKPASS="${askpass}" GIT_TERMINAL_PROMPT=0 \
-            git -C "${shmem_dir}" fetch --quiet --depth 1 origin "${shmem_sha}"
-          git -C "${shmem_dir}" checkout --quiet --detach FETCH_HEAD
-          [[ "$(git -C "${shmem_dir}" rev-parse HEAD)" == "${shmem_sha}" ]]
-          test -f "${shmem_dir}/include/host_device/shmem_common_types.h"
-          {
-            echo "path=${shmem_dir}"
-            echo "shmem_sha=${shmem_sha}"
-          } >> "${GITHUB_OUTPUT}"
-          echo "Pinned SHMEM commit: ${shmem_sha}"
-
       - name: Locate CANN headers for the TLA Dist build
         id: cann_headers
         shell: bash
@@ -466,7 +422,6 @@ jobs:
           CIBW_CONTAINER_ENGINE: >-
             docker; create_args:
             -v ${{ steps.npuir.outputs.path }}:/opt/AscendNPU-IR:ro
-            -v ${{ steps.shmem.outputs.path }}:/opt/shmem:ro
             -v ${{ steps.cann_headers.outputs.include }}:/opt/cann/include:ro
           # TLA Dist compiles against the pinned SHMEM headers, whose common
           # types include acl/acl_rt.h; only CANN headers are mounted read-only
@@ -475,7 +430,6 @@ jobs:
           CIBW_ENVIRONMENT: >-
             CMAKE_BUILD_TYPE=Release
             CMAKE_ARGS=-DCATLASS_DSL_ENABLE_DIST=ON
-            CATLASS_DSL_SHMEM_ROOT=/opt/shmem
             ASCEND_HOME_PATH=/opt/cann
             CATLASS_DSL_PREBUILT_ASCENDNPU_IR=/opt/AscendNPU-IR
             CATLASS_DSL_ASCENDNPU_IR_ROOT=/opt/AscendNPU-IR
@@ -565,8 +519,6 @@ jobs:
             echo "::error::cibuildwheel completed without producing any wheels"
             exit 1
           fi
-          python3 scripts/add_wheel_dependency.py "${wheels[@]}" \
-            --requirement 'cann-shmem==1.9.0.post20261214'
           python3 scripts/wheel_build_selection.py verify "${wheels[@]}"
 
           wheel_names=()
@@ -626,7 +578,6 @@ jobs:
             "${expected_prefix}"*) rm -rf -- "${SOURCE_DIR}" ;;
             *) echo "::error::Refusing to clean unexpected path: ${SOURCE_DIR}"; exit 1 ;;
           esac
-          rm -rf -- "${RUNNER_TEMP}/shmem-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
   notify:
     name: Build summary
