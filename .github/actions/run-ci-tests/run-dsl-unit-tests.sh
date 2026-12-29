@@ -18,6 +18,9 @@ case "$1" in
         # build.sh installs the editable package with --no-build-isolation.
         # Install cann-shmem explicitly because it is a build-system requirement
         # and the default RDV image does not preinstall it.
+        # Workaround until CATLASS declares cann-shmem in build-system.requires:
+        # fall back to the version pinned by the wheel build so the RDV image
+        # can still exercise the distributed DSL build.
         shmem_requirement=$(python - <<'PY2'
 import tomllib
 from pathlib import Path
@@ -28,7 +31,7 @@ for requirement in requirements:
         print(requirement)
         break
 else:
-    raise SystemExit("pyproject.toml does not declare cann-shmem")
+    print("cann-shmem==1.9.0.post20261214")
 PY2
         )
         python -m pip install --disable-pip-version-check --no-cache-dir "$shmem_requirement"
