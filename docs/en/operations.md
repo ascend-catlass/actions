@@ -78,19 +78,54 @@
   workflow. Its `package_version` input accepts `dev` for an automatically
   derived nightly version or an exact stable version paired with its AtomGit
   `vMAJOR.MINOR.PATCH` tag.
-  Manual, nightly and release wheel builds require no host CANN installation.
-  They use the `20261013` NPUIR preparation workflow/archive baseline.
+  Its optional `image_date` input selects a dated local wheel image
+  `catlass-python-wheelbuild:<YYYYMMDD>`, for example `image_date: '20261230'`
+  selects `catlass-python-wheelbuild:20261230`. When `image_date` is empty,
+  the resolve stage derives the current date in Asia/Shanghai. Only an 8-digit
+  real calendar date is accepted; malformed dates and injected values fail
+  before any worker runs.
+  Resolve calls the reusable `check-dsl-wheel-image.yml` workflow, which
+  validates the date and selects the image reference. On each architecture's
+  dedicated worker, its check stage requires that exact image to exist
+  locally, verifies that the local image architecture matches the runner
+  (`x86_64` needs `amd64`, `aarch64` needs `arm64`), and runs a lightweight
+  smoke check inside the image for
+  `/opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake`,
+  clang/lld 19.x, and the cp310-cp313 Python interpreters. A missing image or
+  architecture mismatch fails explicitly and lists the local
+  `catlass-python-wheelbuild` tags; the workflow never pulls, rebuilds, or
+  falls back to the pinned manylinux base image.
+  Operators must create each dated image locally on both dedicated workers
+  (for example the `Dockerfile-Wheelbuild` image from PR 2115) before
+  selecting its date. The image already contains the manylinux_2_28 base,
+  build dependencies, clang/lld 19, prebuilt AscendNPU-IR at
+  `/opt/AscendNPU-IR`, and the related `CATLASS_DSL_*`/`CC`/`CXX`/`LDFLAGS`/
+  `PIP_NO_INDEX=1` settings. cibuildwheel 4.2.1 uses
+  `${{ needs.check_image.outputs.image }}` for both architectures with
+  `CIBW_BUILD_FRONTEND='build; args: --no-isolation'` and mounts only the
+  host CANN headers at `/opt/cann/include:ro`; no NPUIR archive mount, dnf
+  install, or pip mirror setup runs inside the build container. The build
+  still verifies the CATLASS gitlink, records the selected image and image
+  date in `release-metadata-*.json`, and keeps the
+  `npuir-metadata-<arch>.md` filename with the image, image date, CATLASS
+  AscendNPU-IR gitlink, and wheel list. The `build-ascendnpu-ir-20261013.yml`
+  and historical `build-ascendnpu-ir-20260720.yml` workflows, and the
+  `npuir-local-archive` action, are retained for standalone or historical
+  diagnosis, but wheel builds no longer invoke them.
   The legacy `ASCEND_HOME_PATH` is defined as empty only to satisfy upstream
   CMake; CANN-dependent bitcode compilation happens at runtime. NPUIR source revisions still follow the selected
   CATLASS commit's exact gitlink, including builds of older release tags.
 - `nightly-dsl-wheel.yml` runs the build workflow every day at 01:00
   Asia/Shanghai and publishes the validated `ascend-catlass` wheels to GitHub Releases.
-  The separate package index still filters the old name; download wheels directly
+  Its scheduled build passes an empty `image_date` and therefore uses the
+  Asia/Shanghai date at runtime; a manual dispatch may pass an explicit
+  `image_date`. The separate package index still filters the old name; download wheels directly
   until that index is migrated. Its independent Read the Docs matrix job also triggers Chinese
   and English `latest` builds; see the internal team Feishu documentation for secret setup and Jenkins cutover.
 - `release-dsl-wheel.yml` verifies that an exact AtomGit tag exists before it
   starts a build, then publishes the same validated wheels to PyPI and the
-  corresponding AtomGit Release. PyPI additionally receives a same-version
+  corresponding AtomGit Release. Its optional `image_date` input is forwarded
+  to `build-dsl-wheel.yml`; empty uses the Asia/Shanghai build date. PyPI additionally receives a same-version
   metadata-only `ascend-catlass-dsl` wheel requiring `ascend-catlass==X.Y.Z`,
   after the main upload succeeds. The compatibility wheel is excluded from
   AtomGit assets. See the internal team Feishu documentation for migration and retry requirements. AtomGit uploads use the dedicated X64 DSL
@@ -123,13 +158,16 @@ The former DSL workers 124 and 125 have moved to `179.214.4.3`
 (`ci-310p3-arm64-214-4-2`). Assign the custom
 `ascend-catlass-dsl-build` label only to their host runners, keeping the default
 `self-hosted`, `Linux` and native `X64`/`ARM64` labels. Both
-`build-dsl-wheel.yml` and `build-ascendnpu-ir-20261013.yml` select this pool by
-label and architecture, so dependency preparation and wheel compilation use the
-same worker-local archives. Keep one eligible host per architecture; adding
-more requires shared archives or explicit worker affinity. Verify both runners
-are online and have Git, patch, Docker, a Python interpreter that runs the archive
-scripts, and archive access before merging the routing change. Wheel builds use
-the Python toolchains inside the build containers. Each worker also has a unique
+`build-dsl-wheel.yml`, `check-dsl-wheel-image.yml`, and the retained
+`build-ascendnpu-ir-20261013.yml` select this pool by label and architecture.
+Wheel builds require each worker to have the dated local
+`catlass-python-wheelbuild:<YYYYMMDD>` image for the selected architecture;
+the check workflow inspects that local image instead of pulling one, and
+wheel compilation runs inside it. Keep one eligible host per architecture;
+adding more requires shared archives or explicit worker affinity. Verify both
+runners are online and have Git, patch, Docker, a Python interpreter that runs
+the archive scripts, and archive access before merging the routing change.
+Wheel builds use the Python toolchains inside the build containers. Each worker also has a unique
 `host-179-214-4-2` or `host-179-214-4-3` label; the manual NPUIR entry point
 selects one through `runner_label` and `target_arch`. Remove the dedicated build
 label from the old offline runners so that restoring an old environment does
@@ -148,6 +186,10 @@ fetched. Source preparation has a 10-minute timeout; an HTTP transfer below
 NPUIR builds on each worker share complete source/build/install trees at
 `/opt/AscendNPU-IR/<YYYYMMDD>/AscendNPU-IR`. The date is the workflow's
 `NPUIR_BASELINE_DATE` (currently `20260720` or `20261013`), not the run date.
+These shared archives are used by the retained standalone NPUIR workflows and
+historical diagnosis; dated wheel images embed their own prebuilt
+AscendNPU-IR under `/opt/AscendNPU-IR`, so wheel builds no longer read this
+archive layout.
 The archive action provisions the root with passwordless `sudo` when necessary;
 the runner account must have write access to it. Published trees grant all local
 users read and directory traversal access, preserving executable bits.
@@ -161,8 +203,8 @@ serializes the date comparison and atomic symlink replacement. Failed builds
 remain under `.building-*` for inspection and never become `latest`.
 Validated archives from the previous runner-local `_npuir-pipeline` directory
 are copied into the shared layout when requested; originals remain available
-to existing consumers. Wheel builds continue selecting the exact dated archive
-and validating its gitlink and build contract.
+to existing consumers. The retained NPUIR workflows continue selecting the
+exact dated archive and validating its gitlink and build contract.
 
 Local users can select the default installation with:
 

@@ -1,0 +1,140 @@
+name: Check local DSL wheel image
+
+on:
+  workflow_call:
+    inputs:
+      image_date:
+        description: Dated local wheel image YYYYMMDD (catlass-python-wheelbuild:<date>)
+        required: true
+        type: string
+      target_arch:
+        description: x86_64 or aarch64; empty checks both architectures
+        required: false
+        default: ''
+        type: string
+    outputs:
+      image:
+        description: Selected local Docker image reference
+        value: ${{ jobs.select.outputs.image }}
+      image_date:
+        description: Selected image date (YYYYMMDD)
+        value: ${{ jobs.select.outputs.image_date }}
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    # branch test only, remove before merge
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    name: Select dated local wheel image
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      image_date: ${{ steps.image.outputs.image_date }}
+      check_matrix: ${{ steps.image.outputs.check_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate image date and select image
+        id: image
+        env:
+          IMAGE_DATE: ${{ inputs.image_date }}
+          TARGET_ARCH: ${{ inputs.target_arch }}
+        run: python3 scripts/wheel_build_image.py select
+
+  check:
+    # branch test only, remove before merge
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    name: Check local wheel image (${{ matrix.target_arch }})
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.check_matrix) }}
+    runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, "${{ matrix.runner_arch }}"]
+    timeout-minutes: 20
+    env:
+      TARGET_ARCH: ${{ matrix.target_arch }}
+      IMAGE_DATE: ${{ needs.select.outputs.image_date }}
+      IMAGE: ${{ needs.select.outputs.image }}
+
+    steps:
+      - name: Validate runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual_arch=$(uname -m)
+          if [[ "${actual_arch}" != "${TARGET_ARCH}" ]]; then
+            echo "::error::Runner architecture is ${actual_arch}, expected ${TARGET_ARCH}"
+            exit 1
+          fi
+
+      - name: Check local dated image and architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          list_local_images() {
+            docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null |
+              grep '^catlass-python-wheelbuild:' | sort || true
+          }
+          if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
+            echo "::error::Local image ${IMAGE} (image_date=${IMAGE_DATE}) was not found on this worker"
+            echo "Existing local catlass-python-wheelbuild tags:"
+            list_local_images
+            exit 1
+          fi
+          image_arch=$(docker image inspect --format '{{.Architecture}}' "${IMAGE}")
+          case "${TARGET_ARCH}:${image_arch}" in
+            x86_64:amd64) ;;
+            aarch64:arm64) ;;
+            *)
+              echo "::error::Local image ${IMAGE} is ${image_arch}, expected ${TARGET_ARCH} (amd64 for x86_64, arm64 for aarch64)"
+              echo "Existing local catlass-python-wheelbuild tags:"
+              list_local_images
+              exit 1
+              ;;
+          esac
+          echo "Using local image ${IMAGE} (${image_arch}) on ${TARGET_ARCH}"
+
+      - name: Smoke check image toolchain and prebuilt NPUIR
+        shell: bash
+        run: |
+          set -euo pipefail
+          list_local_images() {
+            docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null |
+              grep '^catlass-python-wheelbuild:' | sort || true
+          }
+          fail() {
+            echo "::error::$1"
+            echo "Existing local catlass-python-wheelbuild tags:"
+            list_local_images
+            exit 1
+          }
+          smoke_script=$(cat <<'SCRIPT'
+          set -eu
+          test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake || {
+            echo "Missing /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake"
+            exit 1
+          }
+          clang_version=$(/usr/bin/clang --version | sed -n "s/^clang version \([^ ]*\).*/\1/p" | head -1)
+          lld_version=$(/usr/bin/ld.lld --version | sed -n "s/^LLD \([^ ]*\).*/\1/p" | head -1)
+          case "${clang_version}:${lld_version}" in
+            19.*:19.*) ;;
+            *)
+              echo "Expected clang/lld 19.x, got clang=${clang_version:-missing} lld=${lld_version:-missing}"
+              exit 1
+              ;;
+          esac
+          for python_tag in cp310 cp311 cp312 cp313; do
+            test -x "/opt/python/${python_tag}-${python_tag}/bin/python" || {
+              echo "Missing Python interpreter /opt/python/${python_tag}-${python_tag}/bin/python"
+              exit 1
+            }
+          done
+          echo "smoke check ok: clang=${clang_version} lld=${lld_version} pythons=cp310-cp313"
+          SCRIPT
+          )
+          if ! docker run --pull=never --rm --entrypoint /bin/bash "${IMAGE}" -c "${smoke_script}"; then
+            fail "Smoke check failed inside local image ${IMAGE} (image_date=${IMAGE_DATE})"
+          fi

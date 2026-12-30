@@ -29,6 +29,11 @@ on:
         description: Days to retain uploaded wheels and build metadata
         default: 30
         type: number
+      image_date:
+        description: Local dated wheel image YYYYMMDD; empty uses today's date in Asia/Shanghai
+        required: false
+        default: ''
+        type: string
     outputs:
       source_sha:
         description: Exact CATLASS commit used for the build
@@ -39,6 +44,9 @@ on:
       package_version:
         description: Resolved PEP 440 package version
         value: ${{ jobs.resolve.outputs.package_version }}
+      image_date:
+        description: Resolved local wheel image date (YYYYMMDD)
+        value: ${{ jobs.resolve.outputs.image_date }}
     secrets:
       ATOMGIT_TOKEN:
         description: Preferred AtomGit token; falls back to the legacy secret
@@ -68,32 +76,32 @@ on:
         required: false
         default: ''
         type: string
+      image_date:
+        description: Local dated wheel image YYYYMMDD; empty uses today's date in Asia/Shanghai
+        required: false
+        default: ''
+        type: string
 
 run-name: Build ascend-catlass ${{ inputs.package_version || 'dev' }} from ${{ inputs.catlass_ref || 'master' }}
-
-env:
-  NPUIR_ARCHIVE_ROOT: /opt/AscendNPU-IR
-  NPUIR_BUILD_FINGERPRINT: clang-19.1.7+lld-19.1.7
-  NPUIR_BUILD_CONTRACT: clang19-lld19-release-rtti-assert-triton-zstd-off-v1
-  NPUIR_BASELINE_DATE: "20261013"
-  NPUIR_LEGACY_POSTFIX: "20260930"
 
 permissions:
   contents: read
 
 concurrency:
-  group: dsl-wheel-build-${{ inputs.catlass_ref || 'master' }}-${{ inputs.package_version || 'dev' }}-${{ inputs.target_arch || 'all' }}-${{ inputs.python_versions || 'default' }}
+  group: dsl-wheel-build-${{ inputs.catlass_ref || 'master' }}-${{ inputs.package_version || 'dev' }}-${{ inputs.target_arch || 'all' }}-${{ inputs.python_versions || 'default' }}-${{ inputs.image_date || 'auto' }}
   cancel-in-progress: false
 
 jobs:
   resolve:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    # branch test only, remove before merge
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
     name: Resolve CATLASS and NPUIR revisions
     runs-on: ubuntu-latest
     outputs:
       source_sha: ${{ steps.source.outputs.source_sha }}
       npuir_sha: ${{ steps.source.outputs.npuir_sha }}
       package_version: ${{ steps.source.outputs.package_version }}
+      image_date: ${{ steps.image.outputs.image_date }}
       build_matrix: ${{ steps.selection.outputs.build_matrix }}
       cibw_build: ${{ steps.selection.outputs.cibw_build }}
       python_versions: ${{ steps.selection.outputs.python_versions }}
@@ -106,6 +114,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Resolve local wheel image date
+        id: image
+        env:
+          IMAGE_DATE: ${{ inputs.image_date || '' }}
+        run: python3 scripts/wheel_build_image.py date
       - name: Validate selected wheel targets
         id: selection
         env:
@@ -212,23 +225,21 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "CATLASS ${source_sha} requires NPUIR ${npuir_sha}; package version ${package_version}"
 
-  npuir:
-    if: ${{ github.ref == 'refs/heads/main' }}
-    name: Prepare NPUIR on build workers
+  check_image:
+    # branch test only, remove before merge
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    name: Check local wheel image
     needs: resolve
-    uses: ./.github/workflows/build-ascendnpu-ir-20261013.yml
+    uses: ./.github/workflows/check-dsl-wheel-image.yml
     with:
-      ref: ${{ needs.resolve.outputs.npuir_sha }}
-      branch: feature/regbase
-      use_mirror: true
-      build_jobs: 64
-      runner_label: ${{ inputs.target_arch != '' && 'ascend-catlass-dsl-build' || '' }}
-      target_arch: ${{ inputs.target_arch || 'x86_64' }}
+      image_date: ${{ needs.resolve.outputs.image_date }}
+      target_arch: ${{ inputs.target_arch || '' }}
 
   build:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    # branch test only, remove before merge
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
     name: Build ascend-catlass wheel (${{ matrix.target_arch }})
-    needs: [resolve, npuir]
+    needs: [resolve, check_image]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.build_matrix) }}
@@ -263,10 +274,14 @@ jobs:
         run: |
           set -euo pipefail
           url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          checkout_branch=main
+          if [[ "${GITHUB_REF:-}" == refs/heads/* ]]; then
+            checkout_branch="${GITHUB_REF#refs/heads/}"
+          fi
           for attempt in $(seq 1 20); do
             rm -rf .checkout-tmp
             if timeout 180 git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
-                clone --quiet --depth 1 --branch main "$url" .checkout-tmp; then
+                clone --quiet --depth 1 --branch "${checkout_branch}" "$url" .checkout-tmp; then
               find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 ! -name .checkout-tmp -exec rm -rf -- {} +
               shopt -s dotglob
               cp -a .checkout-tmp/. "$GITHUB_WORKSPACE/"
@@ -358,34 +373,6 @@ jobs:
           echo "include=${include_dir}" >> "${GITHUB_OUTPUT}"
           echo "CANN header include directory: ${include_dir}"
 
-      - name: Select worker-local NPUIR for CATLASS gitlink
-        id: npuir
-        uses: ./.github/actions/npuir-local-archive
-        with:
-          operation: lookup
-          archive_root: ${{ env.NPUIR_ARCHIVE_ROOT }}
-          source_sha: ${{ steps.source.outputs.npuir_sha }}
-          target_arch: ${{ env.NPUIR_TARGET_ARCH }}
-          build_contract: ${{ env.NPUIR_BUILD_CONTRACT }}
-          baseline_date: ${{ env.NPUIR_BASELINE_DATE }}
-          build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
-          legacy_postfix: ${{ env.NPUIR_LEGACY_POSTFIX }}
-          legacy_build_fingerprint: ${{ env.NPUIR_BUILD_FINGERPRINT }}
-
-      - name: Require completed matching NPUIR archive
-        if: ${{ steps.npuir.outputs.cache_hit != 'true' }}
-        shell: bash
-        env:
-          NPUIR_SHA: ${{ steps.source.outputs.npuir_sha }}
-          NPUIR_ARCHIVE_KEY: ${{ steps.npuir.outputs.archive_key }}
-          NPUIR_PATH: ${{ steps.npuir.outputs.path }}
-          NPUIR_BUILD_CONTRACT: ${{ env.NPUIR_BUILD_CONTRACT }}
-        run: |
-          echo "::error::NPUIR preparation completed, but ${NPUIR_SHA} (${NPUIR_BUILD_CONTRACT}) is not available on this worker at ${NPUIR_PATH}"
-          echo "Required archive key: ${NPUIR_ARCHIVE_KEY}"
-          echo "Check that the NPUIR and wheel jobs for this architecture use the same worker-local archive."
-          exit 1
-
       - name: Configure native build parallelism
         shell: bash
         run: |
@@ -413,20 +400,22 @@ jobs:
         env:
           CIBW_BUILD: ${{ needs.resolve.outputs.cibw_build }}
           CIBW_ARCHS_LINUX: ${{ matrix.target_arch }}
-          # Same upstream digests shipped with cibuildwheel 4.2.1, served through the Quay mirror.
-          CIBW_MANYLINUX_X86_64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c
-          CIBW_MANYLINUX_AARCH64_IMAGE: quay.m.daocloud.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f
+          # Both architectures use the local dated image selected and checked on this worker.
+          CIBW_MANYLINUX_X86_64_IMAGE: ${{ needs.check_image.outputs.image }}
+          CIBW_MANYLINUX_AARCH64_IMAGE: ${{ needs.check_image.outputs.image }}
           CIBW_ENVIRONMENT_PASS_LINUX: CMAKE_BUILD_PARALLEL_LEVEL
           CIBW_SKIP: "*-win32 *-i686 *-ppc64le *-s390x *-musllinux_*"
           CIBW_BUILD_VERBOSITY: 1
+          # The dated image preinstalls build dependencies and sets PIP_NO_INDEX=1.
+          CIBW_BUILD_FRONTEND: 'build; args: --no-isolation'
           CIBW_CONTAINER_ENGINE: >-
             docker; create_args:
-            -v ${{ steps.npuir.outputs.path }}:/opt/AscendNPU-IR:ro
             -v ${{ steps.cann_headers.outputs.include }}:/opt/cann/include:ro
           # TLA Dist compiles against the pinned SHMEM headers, whose common
           # types include acl/acl_rt.h; only CANN headers are mounted read-only
           # (no CANN environment, libraries or toolchain). Bitcode still
-          # compiles against CANN at runtime.
+          # compiles against CANN at runtime. AscendNPU-IR is prebuilt inside
+          # the dated local image.
           CIBW_ENVIRONMENT: >-
             CMAKE_BUILD_TYPE=Release
             CMAKE_ARGS=-DCATLASS_DSL_ENABLE_DIST=ON
@@ -438,34 +427,10 @@ jobs:
             CXX=/usr/bin/clang++
             LDFLAGS=-fuse-ld=lld
             SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ASCEND_CATLASS=${{ needs.resolve.outputs.package_version }}
-            PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple
-            PIP_TRUSTED_HOST=repo.huaweicloud.com
           CIBW_BEFORE_ALL: |
             set -eu
-
-            printf '[global]\nindex-url = https://repo.huaweicloud.com/repository/pypi/simple\ntrusted-host = repo.huaweicloud.com\n' > /etc/pip.conf
-            sed -i \
-              -e 's|^mirrorlist=|#mirrorlist=|g' \
-              -e 's|^# *baseurl=https://repo.almalinux.org/almalinux|baseurl=https://repo.huaweicloud.com/almalinux|g' \
-              /etc/yum.repos.d/*.repo
-            dnf clean all
-            dnf install -y --nobest \
-              "clang-19.1.7-2.module_el8.10.0+3990+33d0d926" \
-              "lld-19.1.7-2.module_el8.10.0+3990+33d0d926"
-
-            clang_version=$(/usr/bin/clang --version | sed -n "s/^clang version \([^ ]*\).*/\1/p" | head -1)
-            lld_version=$(/usr/bin/ld.lld --version | sed -n "s/^LLD \([^ ]*\).*/\1/p" | head -1)
-            case "${clang_version}:${lld_version}" in
-              19.*:19.*) ;;
-              *) echo "Expected clang/lld 19.x, got clang=${clang_version:-missing} lld=${lld_version:-missing}" >&2; exit 1 ;;
-            esac
-            /usr/bin/clang --version | head -1
-            /usr/bin/clang++ --version | head -1
-            /usr/bin/ld.lld --version | head -1
-
             test -f /opt/AscendNPU-IR/build/install/lib/cmake/mlir/MLIRConfig.cmake
-          PIP_INDEX_URL: https://repo.huaweicloud.com/repository/pypi/simple
-          PIP_TRUSTED_HOST: repo.huaweicloud.com
+            test -f /opt/cann/include/acl/acl_rt.h
         run: |
           set -euo pipefail
 
@@ -503,12 +468,9 @@ jobs:
         env:
           EXPECTED_VERSION: ${{ needs.resolve.outputs.package_version }}
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
-          NPUIR_SHA: ${{ steps.npuir.outputs.source_sha }}
-          NPUIR_ARCHIVE_KEY: ${{ steps.npuir.outputs.archive_key }}
-          NPUIR_BUILD_CONTRACT: ${{ steps.npuir.outputs.build_contract }}
-          NPUIR_ARCHIVE_BASELINE_DATE: ${{ steps.npuir.outputs.baseline_date }}
-          NPUIR_LEGACY_CACHE_HIT: ${{ steps.npuir.outputs.legacy_cache_hit }}
-          NPUIR_CACHE_HIT: ${{ steps.npuir.outputs.cache_hit }}
+          NPUIR_SHA: ${{ steps.source.outputs.npuir_sha }}
+          WHEELBUILD_IMAGE: ${{ needs.check_image.outputs.image }}
+          WHEELBUILD_IMAGE_DATE: ${{ needs.check_image.outputs.image_date }}
           PYTHON_VERSIONS: ${{ needs.resolve.outputs.python_versions }}
         run: |
           set -euo pipefail
@@ -539,17 +501,15 @@ jobs:
           build_date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           metadata_file="${SOURCE_DIR}/wheelhouse/release-metadata-${NPUIR_TARGET_ARCH}.json"
           npuir_notes="${SOURCE_DIR}/wheelhouse/npuir-metadata-${NPUIR_TARGET_ARCH}.md"
-          printf '{"package_version":"%s","source_sha":"%s","build_date":"%s","wheel_files":"%s"}\n' \
-            "${EXPECTED_VERSION}" "${SOURCE_SHA}" "${build_date}" "${wheel_files}" > "${metadata_file}"
+          printf '{"package_version":"%s","source_sha":"%s","build_date":"%s","wheel_files":"%s","wheelbuild_image":"%s","image_date":"%s"}\n' \
+            "${EXPECTED_VERSION}" "${SOURCE_SHA}" "${build_date}" "${wheel_files}" \
+            "${WHEELBUILD_IMAGE}" "${WHEELBUILD_IMAGE_DATE}" > "${metadata_file}"
           {
             echo "### ${NPUIR_TARGET_ARCH}"
             echo
-            echo "- AscendNPU-IR commit: ${NPUIR_SHA}"
-            echo "- Archive key: ${NPUIR_ARCHIVE_KEY}"
-            echo "- Build contract: ${NPUIR_BUILD_CONTRACT}"
-            echo "- Baseline date: ${NPUIR_ARCHIVE_BASELINE_DATE}"
-            echo "- Reused existing NPUIR: ${NPUIR_CACHE_HIT}"
-            echo "- Migrated runner-local archive: ${NPUIR_LEGACY_CACHE_HIT}"
+            echo "- Wheel build image: ${WHEELBUILD_IMAGE}"
+            echo "- Image date: ${WHEELBUILD_IMAGE_DATE}"
+            echo "- AscendNPU-IR gitlink: ${NPUIR_SHA}"
             echo "- Wheels: ${wheel_files}"
           } > "${npuir_notes}"
 
@@ -581,12 +541,15 @@ jobs:
 
   notify:
     name: Build summary
-    needs: [resolve, npuir, build]
+    needs: [resolve, check_image, build]
     runs-on: ubuntu-latest
-    if: ${{ github.ref == 'refs/heads/main' && (always()) }}
+    # branch test only, remove before merge
+    if: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline')) && (always()) }}
     env:
       BUILD_RESULT: ${{ needs.build.result }}
-      NPUIR_RESULT: ${{ needs.npuir.result }}
+      CHECK_IMAGE_RESULT: ${{ needs.check_image.result }}
+      IMAGE: ${{ needs.check_image.outputs.image }}
+      IMAGE_DATE: ${{ needs.check_image.outputs.image_date || needs.resolve.outputs.image_date }}
       PACKAGE_VERSION: ${{ needs.resolve.outputs.package_version }}
       SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
       NPUIR_SHA: ${{ needs.resolve.outputs.npuir_sha }}
@@ -603,11 +566,13 @@ jobs:
             echo "## ascend-catlass build"
             echo
             echo "- Build: ${BUILD_RESULT}"
-            echo "- NPUIR preparation: ${NPUIR_RESULT}"
+            echo "- Wheel image: ${IMAGE}"
+            echo "- Image date: ${IMAGE_DATE}"
+            echo "- Image check: ${CHECK_IMAGE_RESULT}"
             if [[ "${BUILD_RESULT}" == success ]]; then
               echo "- Package version: ${PACKAGE_VERSION}"
               echo "- CATLASS commit: ${SOURCE_SHA}"
-              echo "- AscendNPU-IR commit: ${NPUIR_SHA}"
+              echo "- AscendNPU-IR gitlink: ${NPUIR_SHA}"
               echo "- Python versions: ${PYTHON_VERSIONS}"
               echo "- Architectures: ${TARGET_ARCH}"
               echo "- Artifacts: dsl-wheels-<architecture> (selected architectures only)"
