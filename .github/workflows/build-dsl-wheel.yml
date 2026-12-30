@@ -94,7 +94,7 @@ concurrency:
 jobs:
   resolve:
     # branch test only, remove before merge
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') || (github.event_name == 'push' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
     name: Resolve CATLASS and NPUIR revisions
     # branch test only: restore ubuntu-latest before merge
     runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, X64]
@@ -273,7 +273,7 @@ jobs:
 
   check_image:
     # branch test only, remove before merge
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') || (github.event_name == 'push' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
     name: Check local wheel image
     needs: resolve
     uses: ./.github/workflows/check-dsl-wheel-image.yml
@@ -283,7 +283,7 @@ jobs:
 
   build:
     # branch test only, remove before merge
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') || (github.event_name == 'push' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
     name: Build ascend-catlass wheel (${{ matrix.target_arch }})
     needs: [resolve, check_image]
     strategy:
@@ -591,7 +591,7 @@ jobs:
     # branch test only: restore ubuntu-latest before merge
     runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, X64]
     # branch test only, remove before merge
-    if: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline')) && (always()) }}
+    if: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') || (github.event_name == 'push' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline')) && (always()) }}
     env:
       BUILD_RESULT: ${{ needs.build.result }}
       CHECK_IMAGE_RESULT: ${{ needs.check_image.result }}

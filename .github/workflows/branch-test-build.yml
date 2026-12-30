@@ -1,0 +1,25 @@
+name: Branch test build
+
+# branch test only, remove before merge
+on:
+  push:
+    branches: [codex/dsl-wheel-image-pipeline]
+
+run-name: Branch test ascend-catlass wheels
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # branch test only, remove before merge
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline' }}
+    name: Build branch-test wheels
+    uses: ./.github/workflows/build-dsl-wheel.yml
+    with:
+      catlass_ref: v2.4.0
+      package_version: 2.4.0
+      image_date: '20261230'
+      target_arch: ''
+      python_versions: '["3.10","3.11","3.12","3.13"]'
+    secrets: inherit
