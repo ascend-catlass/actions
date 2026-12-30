@@ -168,6 +168,36 @@ class BaselineTests(unittest.TestCase):
         self.assertNotIn('NPUIR_RESULT', notify['env'])
         self.assertEqual(notify['env']['CHECK_IMAGE_RESULT'], '${{ needs.check_image.result }}')
 
+    def test_branch_test_runner_fallback_uses_retry_checkout(self):
+        wheel = workflow('build-dsl-wheel.yml')
+        check = workflow('check-dsl-wheel-image.yml')
+        expected_runner = ['self-hosted', 'Linux', 'ascend-catlass-dsl-build', 'X64']
+        branch_ref = 'refs/heads/codex/dsl-wheel-image-pipeline'
+        on_branch = "${{ github.ref == '" + branch_ref + "' }}"
+        off_branch = "${{ github.ref != '" + branch_ref + "' }}"
+        for config, jobname in [(wheel, 'resolve'), (wheel, 'notify'), (check, 'select')]:
+            job = config['jobs'][jobname]
+            with self.subTest(job=jobname):
+                self.assertEqual(job['runs-on'], expected_runner)
+                steps = job['steps']
+                retry = next(s for s in steps if s.get('name') == 'Check out workflow definitions with retry')
+                self.assertEqual(retry['if'], on_branch)
+                self.assertIn('GITHUB_REF', retry['run'])
+                self.assertIn('refs/heads/*', retry['run'])
+                accelerate = next(s for s in steps if s.get('name') == 'Accelerate GitHub clones on the slow self-hosted link')
+                self.assertEqual(accelerate['if'], on_branch)
+                self.assertIn('ghfast.top', accelerate['run'])
+                if jobname in {'resolve', 'select'}:
+                    legacy = next(s for s in steps if s.get('uses') == 'actions/checkout@v4')
+                    self.assertEqual(legacy['if'], off_branch)
+                    self.assertTrue(legacy['with']['persist-credentials'] is False)
+        self.assertGreaterEqual(
+            (ROOT / '.github/workflows/build-dsl-wheel.yml').read_text(encoding='utf-8')
+            .count('# branch test only: restore ubuntu-latest before merge'), 2)
+        self.assertIn(
+            '# branch test only: restore ubuntu-latest before merge',
+            (ROOT / '.github/workflows/check-dsl-wheel-image.yml').read_text(encoding='utf-8'))
+
     def test_wheel_and_dependency_jobs_use_same_dedicated_worker_pool(self):
         wheel = workflow('build-dsl-wheel.yml')['jobs']['build']
         check = workflow('check-dsl-wheel-image.yml')['jobs']['check']

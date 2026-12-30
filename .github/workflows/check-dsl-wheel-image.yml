@@ -28,13 +28,59 @@ jobs:
     # branch test only, remove before merge
     if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
     name: Select dated local wheel image
-    runs-on: ubuntu-latest
+    # branch test only: restore ubuntu-latest before merge
+    runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, X64]
     outputs:
       image: ${{ steps.image.outputs.image }}
       image_date: ${{ steps.image.outputs.image_date }}
       check_matrix: ${{ steps.image.outputs.check_matrix }}
     steps:
+      # branch test only: main keeps the original actions/checkout path; the
+      # self-hosted test fallback uses the same retry checkout as the build job.
+      - name: Accelerate GitHub clones on the slow self-hosted link
+        if: ${{ github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mirror="https://ghfast.top/https://github.com/"
+          if curl -fsS -o /dev/null --max-time 8 "https://ghfast.top/" 2>/dev/null; then
+            git config --global url."${mirror}".insteadOf "https://github.com/"
+            echo "GitHub clones will use the ghfast.top accelerator"
+          else
+            git config --global --unset-all url."${mirror}".insteadOf 2>/dev/null || true
+            echo "Accelerator unreachable; falling back to direct GitHub"
+          fi
+      - name: Check out workflow definitions with retry
+        if: ${{ github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          checkout_branch=main
+          if [[ "${GITHUB_REF:-}" == refs/heads/* ]]; then
+            checkout_branch="${GITHUB_REF#refs/heads/}"
+          fi
+          for attempt in $(seq 1 20); do
+            rm -rf .checkout-tmp
+            if timeout 180 git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+                clone --quiet --depth 1 --branch "${checkout_branch}" "$url" .checkout-tmp; then
+              find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 ! -name .checkout-tmp -exec rm -rf -- {} +
+              shopt -s dotglob
+              cp -a .checkout-tmp/. "$GITHUB_WORKSPACE/"
+              rm -rf .checkout-tmp
+              git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+              echo "checkout ok on attempt ${attempt}"
+              exit 0
+            fi
+            echo "checkout attempt ${attempt} failed; retrying"
+            sleep 10
+          done
+          echo "::error::checkout failed after 20 attempts"
+          exit 1
       - uses: actions/checkout@v4
+        if: ${{ github.ref != 'refs/heads/codex/dsl-wheel-image-pipeline' }}
         with:
           persist-credentials: false
       - name: Validate image date and select image
