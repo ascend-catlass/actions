@@ -1,0 +1,15 @@
+name: Probe runner
+
+on:
+  push:
+    branches: [codex/pipeline-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: [self-hosted, Linux, ascend-catlass-dsl-build, X64]
+    steps:
+      - shell: bash
+        run: 'echo probe-ok; uname -m; docker image ls --format {{.Repository}}:{{.Tag}} | grep ^catlass-python-wheelbuild: || true'
