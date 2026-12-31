@@ -93,8 +93,7 @@ concurrency:
 
 jobs:
   resolve:
-    # branch test only, remove before merge
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     name: Resolve CATLASS and NPUIR revisions
     runs-on: ubuntu-latest
     outputs:
@@ -226,8 +225,7 @@ jobs:
           echo "CATLASS ${source_sha} requires NPUIR ${npuir_sha}; package version ${package_version}"
 
   check_image:
-    # branch test only, remove before merge
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     name: Check local wheel image
     needs: resolve
     uses: ./.github/workflows/check-dsl-wheel-image.yml
@@ -236,8 +234,7 @@ jobs:
       target_arch: ${{ inputs.target_arch || '' }}
 
   build:
-    # branch test only, remove before merge
-    if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline') }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     name: Build ascend-catlass wheel (${{ matrix.target_arch }})
     needs: [resolve, check_image]
     strategy:
@@ -543,8 +540,7 @@ jobs:
     name: Build summary
     needs: [resolve, check_image, build]
     runs-on: ubuntu-latest
-    # branch test only, remove before merge
-    if: ${{ (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/dsl-wheel-image-pipeline')) && (always()) }}
+    if: ${{ github.ref == 'refs/heads/main' && (always()) }}
     env:
       BUILD_RESULT: ${{ needs.build.result }}
       CHECK_IMAGE_RESULT: ${{ needs.check_image.result }}
