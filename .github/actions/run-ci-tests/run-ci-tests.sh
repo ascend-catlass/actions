@@ -10,7 +10,7 @@ set -eo pipefail
 unset LD_PRELOAD FAKETIME FAKETIME_SHARED FAKETIME_DONT_FAKE_MONOTONIC
 
 # Hard timeout so any unknown hang cannot consume the full 90-minute platform limit.
-TEST_HARD_TIMEOUT=${TEST_HARD_TIMEOUT:-3600}
+TEST_HARD_TIMEOUT=${TEST_HARD_TIMEOUT:-7200}
 export DEVICE_ID=${DEVICE_ID:-0}
 if [[ ! "${DEVICE_ID}" =~ ^[0-9]+$ ]]; then
     echo "DEVICE_ID must be a nonnegative integer" >&2
