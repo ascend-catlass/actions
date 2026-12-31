@@ -32,6 +32,11 @@ on:
         description: CPU aarch64 (ARM64)
         type: boolean
         default: true
+      image_date:
+        description: Local dated wheel image YYYYMMDD; empty uses today's date in Asia/Shanghai
+        required: false
+        default: ''
+        type: string
 
 run-name: "${{ inputs.pr_number != '' && format('PR #{0} wheels', inputs.pr_number) || 'CATLASS HEAD wheels' }}"
 
@@ -102,4 +107,5 @@ jobs:
       python_versions: ${{ needs.prepare.outputs.python_versions }}
       target_arch: ${{ matrix.target_arch }}
       artifact_retention_days: 7
+      image_date: ${{ inputs.image_date || '' }}
     secrets: inherit

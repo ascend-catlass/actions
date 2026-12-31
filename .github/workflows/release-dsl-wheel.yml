@@ -11,6 +11,11 @@ on:
         description: Optional prior release run ID whose validated bundle should be republished without rebuilding
         required: false
         type: string
+      image_date:
+        description: Local dated wheel image YYYYMMDD; empty uses today's date in Asia/Shanghai
+        required: false
+        default: ''
+        type: string
 
 run-name: Release ascend-catlass ${{ inputs.catlass_tag }}
 
@@ -83,6 +88,7 @@ jobs:
     with:
       catlass_ref: ${{ needs.preflight.outputs.tag }}
       package_version: ${{ needs.preflight.outputs.version }}
+      image_date: ${{ inputs.image_date || '' }}
     secrets: inherit
 
   prepare:

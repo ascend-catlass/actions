@@ -5,6 +5,12 @@ on:
     # Every day at 01:00 Asia/Shanghai (17:00 UTC).
     - cron: "0 17 * * *"
   workflow_dispatch:
+    inputs:
+      image_date:
+        description: Local dated wheel image YYYYMMDD; empty uses today's date in Asia/Shanghai
+        required: false
+        default: ''
+        type: string
 
 run-name: Daily CATLASS wheels and documentation
 
@@ -70,6 +76,7 @@ jobs:
     with:
       catlass_ref: master
       package_version: dev
+      image_date: ${{ inputs.image_date || '' }}
     secrets: inherit
 
   prepare:

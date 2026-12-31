@@ -137,9 +137,11 @@ class WheelSelectionTests(unittest.TestCase):
         self.assertEqual(upload['with']['retention-days'], '${{ inputs.artifact_retention_days || 30 }}')
         cleanup = next(s for s in steps if s.get('name') == 'Clean up per-run wheel sources')
         self.assertEqual(cleanup['if'], '${{ always() }}')
-        prep = reusable['jobs']['npuir']['with']
-        self.assertIn('inputs.target_arch', prep['runner_label'])
-        self.assertIn('inputs.target_arch', prep['target_arch'])
+        check_image = reusable['jobs']['check_image']
+        self.assertEqual(check_image['uses'], './.github/workflows/check-dsl-wheel-image.yml')
+        self.assertEqual(check_image['with']['image_date'], '${{ needs.resolve.outputs.image_date }}')
+        self.assertEqual(check_image['with']['target_arch'], "${{ inputs.target_arch || '' }}")
+        self.assertEqual(reusable['jobs']['build']['needs'], ['resolve', 'check_image'])
         build = next(s for s in reusable['jobs']['build']['steps'] if s.get('name') == 'Build wheels')
         self.assertEqual(build['env']['CIBW_BUILD'], '${{ needs.resolve.outputs.cibw_build }}')
         dependency = yaml.safe_load((ROOT / '.github/workflows/build-ascendnpu-ir-20261013.yml').read_text())
